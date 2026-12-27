@@ -12,15 +12,18 @@ This repo holds no names, scores, passcodes or sheet links. Keep it that way: it
 ## Connect it to a sheet
 
 1. In the sheet: Extensions > Apps Script. Paste in `Code.gs` and replace `appsscript.json` (Project Settings > show manifest file).
-2. Project Settings > Script Properties: add `PASSCODE`, 8 or more characters. Nothing
-   works until it is set.
+2. Project Settings > Script Properties: add `PASSCODE`, 12 or more characters. Four random words
+   is good: easy to type, hopeless to guess. Nothing works until it is set.
 3. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone. Approve the permission
    (this one spreadsheet only).
 4. The deployment link looks like `https://script.google.com/macros/s/<ID>/exec`. The setup link to
    send to a scorer is `https://<user>.github.io/<repo>/#s=<ID>`. Keep both private.
 
 Updating: Deploy > Manage deployments > Edit > New version keeps the same links.
-Locking everyone out: change `PASSCODE`. Killing a leaked link: archive the deployment and make a new one.
+Locking everyone out: change `PASSCODE` (this signs out every device; unsent scores
+stay on it). Never go back to an old passcode, because old devices would work again.
+`SECRET` and `MISSES` in Script Properties are made by the script; leave them alone. Killing a leaked link: first get every device to "All saved",
+then archive the deployment and make a new one. Lost device: change `PASSCODE`.
 
 ## Testing
 
