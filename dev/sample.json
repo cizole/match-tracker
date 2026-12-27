@@ -1,0 +1,8 @@
+{
+  "TestPasscode": "test-only-code",
+  "Shooters": [["Name","Nickname","Active"],["Ann","",true],["Ben","",true],["Cal","Deadeye",true],["Dee","",true],["Eli","",false],["Fay","",true],["Gus","",true]],
+  "Matches": [["Match ID","Date","Course","Location","Notes"],["Summer Match","2026-07-26","Woods","Club"],["Fall Match","2026-12-27","Range","Club"]],
+  "Stages": [["Course","Stage #","Stage Name","Impacts Possible"],["Woods",1,"Stage 1",10],["Woods",2,"Stage 2",10],["Woods",3,"Squirrel",12],["Range",1,"Bear",12],["Range",2,"Squirrel",9],["Range",3,"Gate Keys",10],["Range",4,"Players Club",10],["Range",5,"Barricade Mover",10],["Range",6,"Stage 6",10],["Range",7,"Stage 7",10],["Range",8,"Stage 8",10]],
+  "Scores": [["Match","Shooter"],["Summer Match","Ann",9,10,8],["Summer Match","Ben",9,9,12],["Summer Match","Zed",10,9,11],["Summer Match","Eli",4,4,4],["Fall Match","Ann",12,7,9],["Fall Match","Ben",0,2,4],["Fall Match","Cal",6,6]],
+  "Leaderboard": [["SEASON LEADERBOARD"],["Drop lowest",0]]
+}

@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#2F5D3A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Match Tracker">
+<title>Match Tracker</title>
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8J1xTrzRA+tymvd+WB5TngNe1ZaD55nmrRj2h0P34q4='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<style>
+:root {
+  --field: #2F5D3A; --field-dark: #1F4128; --ground: #E9EEEC; --plate: #FFFFFF;
+  --ink: #15231A; --steel: #5D6B64; --line: #C5CFCA; --paint: #FFC72C; --miss: #A8201A;
+  font-family: Overpass, system-ui, sans-serif; color: var(--ink);
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; background: var(--ground); }
+body { overflow: hidden; -webkit-text-size-adjust: 100%; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; touch-action: manipulation; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 2px var(--paint); }
+[hidden] { display: none !important; }
+
+#app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+
+.top { display: flex; align-items: center; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 14px 8px; background: var(--plate); border-bottom: 1px solid var(--line); }
+.match { flex: 1; min-width: 0; text-align: left; min-height: 48px; padding: 2px 0; }
+.match b { display: block; font-size: 20px; font-weight: 800; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.match span { font-size: 14px; color: var(--steel); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.match u { color: var(--field); text-underline-offset: 3px; }
+.sync { min-height: 44px; padding: 0 12px; border-radius: 22px; font-size: 14px; font-weight: 600; color: var(--field); text-align: right; }
+.sync.wait { background: var(--paint); color: var(--ink); }
+.sync.bad { background: var(--miss); color: #fff; }
+
+.tabs { display: flex; background: var(--plate); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.tabs button { flex: 1; min-height: 54px; font-size: 16px; font-weight: 600; color: var(--steel); border-top: 4px solid transparent; }
+.tabs button[aria-current=page] { color: var(--field); border-top-color: var(--field); }
+
+main { min-height: 0; }
+.scoring { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+
+.strip { display: flex; gap: 6px; overflow-x: auto; padding: 10px 14px; scrollbar-width: none; }
+.strip::-webkit-scrollbar { display: none; }
+.strip button { flex: 0 0 auto; min-width: 52px; min-height: 52px; padding: 4px 10px; border-radius: 8px; background: var(--plate); border: 2px solid var(--line); line-height: 1.1; }
+.strip b { display: block; font-size: 19px; font-weight: 800; }
+.strip i { font-style: normal; font-size: 13px; color: var(--steel); }
+.strip .done { border-color: var(--field); }
+.strip .done i { color: var(--field); font-weight: 600; }
+.strip [aria-pressed=true] { background: var(--field); border-color: var(--field); }
+.strip [aria-pressed=true] b, .strip [aria-pressed=true] i { color: #fff; }
+
+.sheet { overflow-y: auto; padding: 0 14px 12px; }
+.sheet h1 { font-size: 24px; font-weight: 800; line-height: 1.15; }
+.sheet .sub { color: var(--steel); font-size: 15px; margin: 2px 0 8px; }
+.tools { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 6px; }
+.link { min-height: 44px; padding: 0; font-weight: 600; color: var(--field); text-decoration: underline; text-underline-offset: 3px; font-size: 15px; }
+.rows { list-style: none; padding: 0; background: var(--plate); border-radius: 8px; overflow: hidden; }
+.rows li + li { border-top: 1px solid var(--line); }
+.row { width: 100%; min-height: 54px; display: grid; grid-template-columns: minmax(0, 1fr) auto 54px; align-items: center; gap: 12px; padding: 5px 8px 5px 14px; text-align: left; border-left: 6px solid transparent; }
+.row strong { font-size: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row small { color: var(--steel); font-size: 14px; }
+.row em { font-style: normal; font-size: 23px; font-weight: 800; text-align: center; line-height: 44px; height: 42px; border-radius: 21px; background: var(--ground); }
+.row em.clean { background: var(--field); color: #fff; }
+.row em.zero { color: var(--miss); }
+.row[aria-pressed=true] { background: #FFF1C4; border-left-color: var(--paint); }
+.row[aria-pressed=true] em { background: var(--paint); color: var(--ink); }
+
+/* The pad: one painted steel plate per possible score. */
+.pad { background: var(--field); color: #fff; padding: 10px 14px 14px; }
+.pad h2 { font-size: 18px; font-weight: 800; }
+.pad p { font-size: 15px; }
+.pad .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; margin-bottom: 6px; }
+.pad .link { color: #fff; }
+.plates { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; justify-items: center; }
+.plate { width: 100%; max-width: 76px; aspect-ratio: 1; border-radius: 50%; background: var(--plate); color: var(--ink); font-size: clamp(20px, 5.6vw, 30px); font-weight: 800; line-height: 1; padding-top: .14em; box-shadow: inset 0 0 0 3px #B9C4BE; }
+.plate.full { box-shadow: inset 0 0 0 5px var(--paint); }
+.plate[aria-pressed=true] { background: var(--ink); color: #fff; }
+.plate:active { transform: rotate(-7deg) scale(.94); background: var(--paint); }
+.big { display: block; width: 100%; min-height: 60px; margin-top: 8px; border-radius: 8px; background: var(--paint); color: var(--ink); font-size: 19px; font-weight: 800; }
+
+.page { height: 100%; overflow-y: auto; padding: 16px 14px 28px; }
+.page > * { max-width: 1100px; margin-left: auto; margin-right: auto; }
+.page h1 { font-size: 26px; font-weight: 800; }
+.page h2 { font-size: 19px; font-weight: 800; margin-top: 26px; margin-bottom: 8px; }
+.page > .link { display: block; width: 100%; text-align: left; }
+.page .sub { color: var(--steel); margin: 2px auto 12px; }
+.wrap { overflow-x: auto; background: var(--plate); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 17px; }
+th, td { padding: 11px 10px 9px; text-align: center; white-space: nowrap; }
+th { font-size: 14px; font-weight: 600; color: var(--steel); }
+tbody tr { border-top: 1px solid var(--line); }
+th.name, td.name { text-align: left; font-weight: 600; position: sticky; left: 0; background: var(--plate); padding-left: 14px; color: var(--ink); max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+td.key { font-weight: 800; font-size: 19px; }
+td.clean { color: var(--field); font-weight: 800; }
+td.zero { color: var(--miss); font-weight: 800; }
+.note { background: #FFF1C4; border-left: 6px solid var(--paint); border-radius: 4px; padding: 12px 14px; margin-top: 14px; }
+.note .link { color: var(--ink); }
+
+dialog { border: 0; border-radius: 12px; padding: 0; width: min(540px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; color: var(--ink); background: var(--ground); }
+dialog::backdrop { background: rgba(21, 35, 26, .6); }
+.box { padding: 18px; }
+.box header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.box h2 { font-size: 22px; font-weight: 800; }
+.box h3 { font-size: 17px; font-weight: 800; margin: 20px 0 8px; }
+.pick { width: 100%; min-height: 58px; padding: 8px 14px; text-align: left; }
+.pick b { display: block; font-size: 18px; font-weight: 600; }
+.pick span { color: var(--steel); font-size: 14px; }
+.pick[aria-pressed=true] { background: #FFF1C4; }
+label.check { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 14px; font-size: 18px; font-weight: 600; }
+label.check input { width: 26px; height: 26px; accent-color: var(--field); }
+label.field { display: block; font-size: 15px; font-weight: 600; margin-bottom: 12px; }
+label.field input, label.field select { display: block; width: 100%; min-height: 50px; margin-top: 4px; padding: 8px 12px; font-size: 17px; border: 2px solid var(--line); border-radius: 8px; background: var(--plate); }
+.error { color: var(--miss); font-weight: 600; min-height: 1.3em; }
+.gate { height: 100%; overflow: auto; display: grid; place-content: center; padding: 24px; grid-template-columns: min(420px, 100%); gap: 10px; }
+.gate h1 { font-size: 30px; font-weight: 800; }
+.gate p { line-height: 1.5; }
+
+@media (min-width: 700px) {
+  #app { grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) auto; }
+  .top { border-right: 0; }
+  .tabs { grid-row: 1; grid-column: 2; border-top: 0; border-bottom: 1px solid var(--line); padding: env(safe-area-inset-top) 6px 0 0; }
+  .tabs button { min-width: 88px; padding: 4px 14px 0; border-top: 0; border-bottom: 4px solid transparent; }
+  .tabs button[aria-current=page] { border-bottom-color: var(--field); }
+  main { grid-column: 1 / -1; }
+  .plate { font-size: 30px; }
+}
+/* Tablet on its side, small laptop: pad sits beside the list. */
+@media (min-width: 700px) and (orientation: landscape) {
+  .scoring { grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) clamp(300px, 36vw, 420px); }
+  .strip { grid-column: 1 / -1; }
+  .pad { border-radius: 12px 0 0 0; padding: 16px; overflow-y: auto; }
+  .plates { grid-template-columns: repeat(4, 1fr); gap: clamp(6px, 1.6vh, 14px); }
+  .plate { max-width: min(88px, 14.5vh); }
+}
+@media (min-width: 700px) and (orientation: portrait) {
+  .row { min-height: 62px; }
+  .plates { gap: 12px; }
+  .plate { max-width: 88px; }
+}
+@media (prefers-reduced-motion: reduce) { .plate:active { transform: none; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="dlg"></dialog>
+<script>
+(function () {
+'use strict';
+var app = document.getElementById('app'), dlg = document.getElementById('dlg');
+
+/* ------------------------------------------------------- saved on the device */
+var memory = {};
+function load(key, other) {
+  try { var v = localStorage.getItem('mt_' + key); return v === null ? other : JSON.parse(v); }
+  catch (e) { return key in memory ? memory[key] : other; }
+}
+function store(key, v) {
+  memory[key] = v;
+  try { localStorage.setItem('mt_' + key, JSON.stringify(v)); return true; } catch (e) { return false; }
+}
+
+/* The private part of the setup link names the sheet. It follows the # so the
+   browser never sends it to GitHub. */
+var sheetId = '';
+{
+  var m = /[#&]s=([\w-]+)/.exec(location.hash);
+  sheetId = m ? m[1] : load('sheet', '');
+  if (m && m[1] !== load('sheet', '')) {
+    store('sheet', m[1]);
+    ['pass', 'state', 'queue', 'match', 'rosters'].forEach(function (k) { try { localStorage.removeItem('mt_' + k); } catch (e) {} });
+  }
+}
+
+var pass = load('pass', ''), server = load('state', null), queue = load('queue', []);
+var matchId = load('match', ''), rosters = load('rosters', {}), order = load('order', 'stage');
+var tab = 'score', pos = { stage: 0, shooter: '' }, selected = false;
+var client = Math.random().toString(36).slice(2), seq = 0;
+var sending = false, trouble = '', gateError = '', retry = 0, timer = 0, problems = [], draftMatch = null, shareLabel = 'Share results';
+
+/* -------------------------------------------------------- talking to the sheet */
+function call(request) {
+  var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  var url = local && sheetId === 'test' ? '/api' : 'https://script.google.com/macros/s/' + sheetId + '/exec';
+  return withTimeout(fetch(url, { method: 'POST', body: JSON.stringify(request) }).then(function (r) { return r.json(); }), 30000);
+}
+function withTimeout(p, ms) {
+  return new Promise(function (ok, no) {
+    var t = setTimeout(function () { no(new Error('timeout')); }, ms);
+    p.then(function (v) { clearTimeout(t); ok(v); }, function (e) { clearTimeout(t); no(e); });
+  });
+}
+
+function sync() {
+  clearTimeout(timer);
+  if (sending || !pass) return;
+  sending = true;
+  var going = queue.slice(), request = { pass: pass };
+  if (going.length) request.batch = { client: client, seq: ++seq, ops: going };
+  showSync();
+  call(request).then(function (r) {
+    sending = false;
+    if (r && r.error) {
+      if (r.error === 'failed') return failed();
+      trouble = ''; gateError = r.message; pass = ''; store('pass', ''); return render();
+    }
+    var first = !server;
+    server = r.state; store('state', server);
+    if (first) firstBlank();
+    queue = queue.filter(function (op) { return going.indexOf(op) < 0; }); store('queue', queue);
+    (r.rejected || []).forEach(function (x) { problems.push(describe(x.op) + ': ' + x.reason); });
+    trouble = ''; retry = 0; gateError = '';
+    render();
+    timer = setTimeout(sync, queue.length ? 300 : 60000);
+  }).catch(failed);
+}
+function failed() {
+  sending = false; trouble = 'offline';
+  retry = Math.min(retry + 1, 5);
+  timer = setTimeout(sync, retry * 5000);
+  if (server) showSync(); else { gateError = 'No connection to the sheet. Check the signal and try again.'; pass = ''; render(); }
+}
+function change(op) {
+  if (op.type === 'score') {
+    // Only the latest tap for a cell matters, unless the older one is already on its way.
+    queue = queue.filter(function (o) {
+      return !(o.type === 'score' && o.match === op.match && o.shooter === op.shooter && o.stage === op.stage) || sending;
+    });
+  }
+  queue.push(op);
+  if (!store('queue', queue)) problems = ['This browser is not letting the page save on the device. Keep it open until everything is saved.'];
+  clearTimeout(timer);
+  timer = setTimeout(sync, 700);
+}
+function describe(op) {
+  return op.type === 'score' ? op.shooter + ', ' + op.match + ' stage ' + op.stage : op.type === 'match' ? 'Match ' + op.id : 'Shooter ' + op.name;
+}
+
+/* ------------------------------------------ what the sheet will look like once saved */
+function data() {
+  var d = JSON.parse(JSON.stringify(server));
+  queue.forEach(function (op) {
+    if (op.type === 'match') { if (!d.matches.some(function (x) { return low(x.id) === low(op.id); })) d.matches.push({ id: op.id, date: op.date, course: op.course, location: op.location }); }
+    else if (op.type === 'shooter') { if (!d.shooters.some(function (x) { return low(x.name) === low(op.name); })) d.shooters.push({ name: op.name, nickname: op.nickname || '', active: true }); }
+    else {
+      var r = d.scores.filter(function (x) { return x.match === op.match && x.shooter === op.shooter; })[0];
+      if (!r) { r = { match: op.match, shooter: op.shooter, hits: Array(12).fill(null) }; d.scores.push(r); }
+      r.hits[op.stage - 1] = op.value;
+    }
+  });
+  d.scores = d.scores.filter(function (r) { return r.hits.some(function (h) { return h !== null; }); });
+  return d;
+}
+function stagesOf(d, course) {
+  return d.stages.filter(function (s) { return s.course === course; }).sort(function (a, b) { return a.number - b.number; });
+}
+function tally(d, row) {
+  var match = d.matches.filter(function (x) { return x.id === row.match; })[0], sum = 0, possible = 0;
+  var by = {};
+  if (match) stagesOf(d, match.course).forEach(function (s) { by[s.number] = s.possible; });
+  row.hits.forEach(function (h, i) { if (h !== null) { sum += h; possible += by[i + 1] || 0; } });
+  return { hits: sum, possible: possible };
+}
+function currentMatch(d) {
+  var hit = d.matches.filter(function (x) { return x.id === matchId; })[0];
+  if (hit) return hit;
+  return d.matches.slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; })[0] || null;
+}
+function squad(d, match) {
+  var scored = d.scores.filter(function (r) { return r.match === match.id; }).map(function (r) { return r.shooter; });
+  var picked = rosters[match.id];
+  if (!picked) picked = scored.length ? [] : d.shooters.filter(function (s) { return s.active; }).map(function (s) { return s.name; });
+  var names = d.shooters.map(function (s) { return s.name; }).filter(function (n) { return picked.indexOf(n) >= 0 || scored.indexOf(n) >= 0; });
+  scored.forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
+  return names;
+}
+function hit(d, match, name, stage) {
+  var r = d.scores.filter(function (x) { return x.match === match.id && x.shooter === name; })[0];
+  return r ? r.hits[stage - 1] : null;
+}
+/* Same rules as the Leaderboard tab: active shooters, lowest N dropped, then total. */
+function season(d) {
+  var list = d.shooters.filter(function (s) { return s.active; }).map(function (s) {
+    var t = d.scores.filter(function (r) { return r.shooter === s.name; }).map(function (r) { return tally(d, r); });
+    var hits = t.map(function (x) { return x.hits; }).sort(function (a, b) { return a - b; });
+    var add = function (a, b) { return a + b; };
+    var sum = hits.reduce(add, 0), possible = t.map(function (x) { return x.possible; }).reduce(add, 0);
+    var drop = Math.min(d.dropLowest, Math.max(0, hits.length - 1));
+    return { name: s.name, matches: hits.length, hits: sum, possible: possible, best: hits.length ? hits[hits.length - 1] : 0, total: sum - hits.slice(0, drop).reduce(add, 0) };
+  });
+  return list.sort(function (a, b) { return b.total - a.total || b.hits - a.hits; });
+}
+
+/* ------------------------------------------------------------------- drawing */
+function low(s) { return String(s).toLowerCase(); }
+function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function pct(a, b) { return b ? (100 * a / b).toFixed(1) + '%' : ''; }
+function day(iso) {
+  if (!iso) return 'No date';
+  var p = iso.split('-');
+  return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : (/(ch|s)$/.test(word) ? 'es' : 's')); }
+function stageName(s) { return s.name === 'Stage ' + s.number ? s.name : s.number + '. ' + s.name; }
+function shade(h, possible) { return h === null ? '' : h === 0 ? 'zero' : h === possible ? 'clean' : ''; }
+
+function syncText() {
+  if (queue.length && trouble) return [plural(queue.length, 'change') + ' waiting for signal', 'wait'];
+  if (queue.length) return ['Saving', ''];
+  if (trouble) return ['No signal', 'wait'];
+  return ['All saved', ''];
+}
+function showSync() {
+  var el = document.getElementById('sync'); if (!el) return;
+  var t = syncText(); el.textContent = t[0]; el.className = 'sync ' + t[1];
+}
+
+function render() {
+  var had = document.activeElement && document.activeElement.getAttribute('data-k');
+  var strip = document.querySelector('.strip'), sheet = document.querySelector('.sheet, .page');
+  var x = strip ? strip.scrollLeft : 0, y = sheet ? sheet.scrollTop : 0;
+  if (!sheetId) { app.innerHTML = '<form class="gate" data-form="setup"><h1>This device isn\'t set up yet</h1><p>Open the setup link you were sent, or paste it here. You only need to do this once.</p><label class="field">Setup link<input name="link" autocapitalize="none" autocomplete="off" required></label><p class="error" role="alert">' + esc(gateError) + '</p><button class="big">Set up this device</button></form>'; return; }
+  if (!pass || !server) return drawGate();
+
+  var d = data(), match = currentMatch(d), t = syncText();
+  app.innerHTML =
+    '<div class="top"><button class="match" data-do="matches" data-k="matches">' +
+      (match ? '<b>' + esc(match.id) + '</b><span><u>Change</u> ' + esc(day(match.date)) + ', ' + esc(match.course) + '</span>' : '<b>No matches yet</b><span><u>Add a match</u></span>') +
+    '</button><button id="sync" class="sync ' + t[1] + '" data-do="sync" data-k="sync" aria-live="polite">' + t[0] + '</button></div>' +
+    '<main>' + (tab === 'season' ? drawSeason(d) : !match ? drawEmpty() : tab === 'match' ? drawMatch(d, match) : drawScore(d, match)) + '</main>' +
+    '<nav class="tabs">' + [['score', 'Score'], ['match', 'Results'], ['season', 'Season']].map(function (n) {
+      return '<button data-do="tab" data-v="' + n[0] + '" data-k="tab' + n[0] + '"' + (tab === n[0] ? ' aria-current="page"' : '') + '>' + n[1] + '</button>';
+    }).join('') + '</nav>';
+
+  strip = document.querySelector('.strip'); sheet = document.querySelector('.sheet, .page');
+  if (strip) {
+    strip.scrollLeft = x;
+    var on = strip.querySelector('[aria-pressed=true]');
+    if (on && (on.offsetLeft < strip.scrollLeft || on.offsetLeft + on.offsetWidth > strip.scrollLeft + strip.clientWidth)) strip.scrollLeft = on.offsetLeft - strip.clientWidth / 3;
+  }
+  if (sheet) {
+    sheet.scrollTop = y;
+    var row = sheet.querySelector('.row[aria-pressed=true]');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+  if (had) { var again = app.querySelector('[data-k="' + CSS.escape(had) + '"]'); if (again) again.focus({ preventScroll: true }); }
+}
+
+function drawGate() {
+  var typed = document.getElementById('pass'), v = typed ? typed.value : '';
+  app.innerHTML = '<form class="gate" data-form="pass"><h1>Match Tracker</h1><p>Enter the passcode. This device will remember it.</p>' +
+    '<label class="field">Passcode<input id="pass" type="password" autocomplete="current-password" autocapitalize="none" required value="' + esc(v) + '"></label>' +
+    '<p class="error" role="alert">' + esc(sending ? '' : gateError) + '</p><button class="big">' + (sending ? 'Opening' : 'Open the tracker') + '</button></form>';
+}
+function drawEmpty() { return '<div class="page"><h1>No matches yet</h1><p class="sub">Add the first one to start scoring.</p><button class="big" data-do="matches">Add a match</button></div>'; }
+function drawProblems() {
+  return problems.length ? '<div class="note" role="alert"><p><b>Not saved to the sheet</b></p>' + problems.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('') + '<button class="link" data-do="dismiss">Got it</button></div>' : '';
+}
+
+function layout(d, match) {
+  var stages = stagesOf(d, match.course), names = squad(d, match);
+  if (!stages.some(function (s) { return s.number === pos.stage; })) pos.stage = stages.length ? stages[0].number : 0;
+  if (names.indexOf(pos.shooter) < 0) pos.shooter = names[0] || '';
+  return { stages: stages, names: names, stage: stages.filter(function (s) { return s.number === pos.stage; })[0] };
+}
+/* The cells listed for the current stage (or shooter), in the order they get filled. */
+function cells(L) {
+  return order === 'stage' ? L.names.map(function (n) { return { name: n, stage: L.stage }; }) : L.stages.map(function (s) { return { name: pos.shooter, stage: s }; });
+}
+function isAt(c) { return c.name === pos.shooter && c.stage.number === pos.stage; }
+
+function drawScore(d, match) {
+  var L = layout(d, match);
+  if (!L.stage) return '<div class="page"><h1>No stages for ' + esc(match.course) + '</h1><p class="sub">Add them on the Stages tab of the sheet.</p></div>';
+  if (!L.names.length) return '<div class="page"><h1>Nobody is shooting yet</h1><button class="big" data-do="squad">Choose who\'s shooting</button></div>';
+  var byStage = order === 'stage';
+  var strip = (byStage ? L.stages : L.names).map(function (it) {
+    var k = byStage ? it.number : it, on = byStage ? k === pos.stage : k === pos.shooter;
+    var all = byStage ? L.names.map(function (n) { return hit(d, match, n, it.number); }) : L.stages.map(function (s) { return hit(d, match, it, s.number); });
+    var n = all.filter(function (h) { return h !== null; }).length;
+    return '<button data-do="go" data-v="' + esc(k) + '" data-k="go' + esc(k) + '" aria-pressed="' + on + '" class="' + (n === all.length ? 'done' : '') + '" aria-label="' + (byStage ? 'Stage ' : '') + esc(k) + ', ' + n + ' of ' + all.length + ' scored"><b>' + esc(k) + '</b><i>' + (n === all.length ? 'Done' : n + '/' + all.length) + '</i></button>';
+  }).join('');
+
+  var list = cells(L).map(function (c) {
+    var h = hit(d, match, c.name, c.stage.number), side;
+    if (byStage) { var r = d.scores.filter(function (x) { return x.match === match.id && x.shooter === c.name; })[0]; side = r ? tally(d, r).hits + ' total' : ''; }
+    else side = 'of ' + c.stage.possible;
+    var k = byStage ? c.name : c.stage.number;
+    return '<li><button class="row" data-do="pick" data-v="' + esc(k) + '" data-k="pick' + esc(k) + '" aria-pressed="' + (selected && isAt(c)) + '"><strong>' +
+      esc(byStage ? c.name : stageName(c.stage)) + '</strong><small>' + side + '</small><em class="' + shade(h, c.stage.possible) + '">' + (h === null ? '' : h) + '</em></button></li>';
+  }).join('');
+
+  var mine = d.scores.filter(function (x) { return x.match === match.id && x.shooter === pos.shooter; })[0], sum = mine ? tally(d, mine) : { hits: 0, possible: 0 };
+  return '<div class="scoring"><div class="strip">' + strip + '</div><section class="sheet">' + drawProblems() +
+    '<h1>' + (byStage ? 'Stage ' + L.stage.number + (L.stage.name === 'Stage ' + L.stage.number ? '' : ': ' + esc(L.stage.name)) : esc(pos.shooter)) + '</h1>' +
+    '<p class="sub">' + (byStage ? L.stage.possible + ' possible' : (sum.possible ? sum.hits + ' of ' + sum.possible + ' so far' : 'No scores yet')) + '</p>' +
+    '<div class="tools"><button class="link" data-do="order" data-k="order">' + (byStage ? 'Score one shooter at a time' : 'Score one stage at a time') + '</button>' +
+    '<button class="link" data-do="squad" data-k="squad">Who\'s shooting</button></div><ul class="rows">' + list + '</ul></section>' + drawPad(d, match, L) + '</div>';
+}
+
+function drawPad(d, match, L) {
+  var byStage = order === 'stage', left = cells(L).filter(function (c) { return hit(d, match, c.name, c.stage.number) === null; });
+  if (!selected) {
+    var next;
+    if (left.length) return '<section class="pad"><div class="head"><h2>' + plural(left.length, 'score') + ' to go</h2></div><button class="big" data-do="resume">' + (left.length === cells(L).length ? 'Start with ' : 'Carry on with ') + esc(byStage ? left[0].name : left[0].stage.name) + '</button></section>';
+    if (byStage) next = L.stages.filter(function (s) { return L.names.some(function (n) { return hit(d, match, n, s.number) === null; }); }).map(function (s) { return [s.number, 'Go to stage ' + s.number]; });
+    else next = L.names.filter(function (n) { return L.stages.some(function (s) { return hit(d, match, n, s.number) === null; }); }).map(function (n) { return [n, 'Go to ' + n]; });
+    var after = byStage ? next.filter(function (n) { return n[0] > pos.stage; })[0] : next.filter(function (n) { return L.names.indexOf(n[0]) > L.names.indexOf(pos.shooter); })[0];
+    next = after || next[0];
+    return '<section class="pad"><div class="head"><h2>' + (byStage ? 'Stage ' + pos.stage : esc(pos.shooter)) + ' is done</h2></div>' +
+      (next ? '<button class="big" data-do="next" data-v="' + esc(next[0]) + '">' + esc(next[1]) + '</button>' : '<p>Every score is in.</p><button class="big" data-do="tab" data-v="match">See the results</button>') + '</section>';
+  }
+  var h = hit(d, match, pos.shooter, pos.stage), plates = '';
+  for (var i = 0; i <= L.stage.possible; i++) plates += '<button class="plate' + (i === L.stage.possible ? ' full' : '') + '" data-do="hit" data-v="' + i + '" data-k="hit' + i + '" aria-pressed="' + (h === i) + '" aria-label="' + plural(i, 'impact') + '">' + i + '</button>';
+  return '<section class="pad"><div class="head"><h2>' + esc(byStage ? pos.shooter : stageName(L.stage)) + '</h2>' +
+    (h === null ? '<p>Tap the impacts</p>' : '<button class="link" data-do="clear">Clear, not shot</button>') + '</div><div class="plates">' + plates + '</div></section>';
+}
+
+function drawMatch(d, match) {
+  var stages = stagesOf(d, match.course);
+  var rows = d.scores.filter(function (r) { return r.match === match.id; }).map(function (r) { var t = tally(d, r); return { name: r.shooter, r: r, hits: t.hits, possible: t.possible }; })
+    .sort(function (a, b) { return b.hits - a.hits; });
+  if (!rows.length) return '<div class="page"><h1>Results</h1><p class="sub">No scores in ' + esc(match.id) + ' yet.</p><button class="big" data-do="tab" data-v="score">Start scoring</button></div>';
+  var used = stages.filter(function (s) { return rows.some(function (r) { return r.r.hits[s.number - 1] !== null; }); });
+  return '<div class="page">' + drawProblems() + '<h1>Results</h1><p class="sub">' + esc([match.id, match.location].filter(Boolean).join(', ')) + '</p><button class="link" data-do="share" data-k="share">' + shareLabel + '</button><div class="wrap"><table><thead><tr><th>Rank</th><th class="name">Shooter</th><th>Impacts</th><th>Possible</th><th>Impact %</th></tr></thead><tbody>' +
+    rows.map(function (r, i) { return '<tr><td>' + (i + 1) + '</td><td class="name">' + esc(r.name) + '</td><td class="key">' + r.hits + '</td><td>' + r.possible + '</td><td>' + pct(r.hits, r.possible) + '</td></tr>'; }).join('') +
+    '</tbody></table></div><h2>Stage by stage</h2><div class="wrap"><table><thead><tr><th class="name">Shooter</th>' + used.map(function (s) { return '<th title="' + esc(s.name) + '">' + s.number + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    rows.map(function (r) { return '<tr><td class="name">' + esc(r.name) + '</td>' + used.map(function (s) { var h = r.r.hits[s.number - 1]; return '<td class="' + shade(h, s.possible) + '">' + (h === null ? '' : h) + '</td>'; }).join('') + '</tr>'; }).join('') +
+    '</tbody></table></div></div>';
+}
+
+function drawSeason(d) {
+  var list = season(d), strays = [];
+  d.scores.forEach(function (r) { if (!d.shooters.some(function (s) { return s.name === r.shooter; }) && strays.indexOf(r.shooter) < 0) strays.push(r.shooter); });
+  return '<div class="page">' + drawProblems() + '<h1>Season</h1><p class="sub">' + (d.dropLowest ? 'Each shooter\'s lowest ' + plural(d.dropLowest, 'match') + ' dropped from the total' : 'Every match counts') + '</p>' +
+    '<div class="wrap"><table><thead><tr><th>Rank</th><th class="name">Shooter</th><th>Total</th><th>Impact %</th><th>Matches</th><th>Best</th><th>Average</th></tr></thead><tbody>' +
+    list.map(function (s, i) { return '<tr><td>' + (i + 1) + '</td><td class="name">' + esc(s.name) + '</td><td class="key">' + s.total + '</td><td>' + pct(s.hits, s.possible) + '</td><td>' + s.matches + '</td><td>' + s.best + '</td><td>' + (s.matches ? (s.hits / s.matches).toFixed(1) : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+    strays.map(function (n) { return '<div class="note"><p><b>' + esc(n) + '</b> has scores but isn\'t on the shooter list, so they aren\'t counted here.</p><button class="link" data-do="addstray" data-v="' + esc(n) + '">Add ' + esc(n) + '</button></div>'; }).join('') + '</div>';
+}
+
+/* ------------------------------------------------------------------- dialogs */
+function open(html) { dlg.innerHTML = '<div class="box">' + html + '</div>'; if (!dlg.open) dlg.showModal(); }
+function top(title) { return '<header><h2>' + title + '</h2><button class="link" data-do="close">Close</button></header>'; }
+function matchDialog(error) {
+  var d = data(), now = currentMatch(d), courses = [], t = new Date();
+  d.stages.forEach(function (s) { if (courses.indexOf(s.course) < 0) courses.push(s.course); });
+  var f = draftMatch || { id: '', date: t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2), course: now ? now.course : courses[0], location: now ? now.location : '' };
+  open(top('Matches') + '<ul class="rows">' + d.matches.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (x) {
+    return '<li><button class="pick" data-do="match" data-v="' + esc(x.id) + '" aria-pressed="' + (now && now.id === x.id) + '"><b>' + esc(x.id) + '</b><span>' + esc(day(x.date)) + ', ' + esc(x.course) + '</span></button></li>';
+  }).join('') + '</ul><h3>Add a match</h3><form data-form="match"><label class="field">Match name<input name="id" maxlength="60" required value="' + esc(f.id) + '"></label>' +
+    '<label class="field">Date<input name="date" type="date" required value="' + esc(f.date) + '"></label><label class="field">Course<select name="course">' +
+    courses.map(function (c) { return '<option' + (c === f.course ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
+    '<label class="field">Location<input name="location" maxlength="60" value="' + esc(f.location) + '"></label><p class="error" role="alert">' + esc(error || '') + '</p><button class="big">Add match</button></form>');
+}
+function squadDialog(error) {
+  var d = data(), match = currentMatch(d), names = squad(d, match);
+  var list = d.shooters.map(function (s) { return s.name; }); names.forEach(function (n) { if (list.indexOf(n) < 0) list.push(n); });
+  open(top('Who\'s shooting') + '<ul class="rows">' + list.map(function (n) {
+    var has = d.scores.some(function (r) { return r.match === match.id && r.shooter === n; });
+    return '<li><label class="check"><input type="checkbox" data-do="here" data-v="' + esc(n) + '"' + (names.indexOf(n) >= 0 ? ' checked' : '') + (has ? ' disabled' : '') + '>' + esc(n) + (has ? ' <small>has scores</small>' : '') + '</label></li>';
+  }).join('') + '</ul><h3>Add someone new</h3><form data-form="shooter"><label class="field">Name<input name="name" maxlength="40" required></label><p class="error" role="alert">' + esc(error || '') + '</p><button class="big">Add shooter</button></form>');
+}
+
+/* ------------------------------------------------------------------- actions */
+function record(value) {
+  var d = data(), match = currentMatch(d), L = layout(d, match);
+  if (!selected || !L.stage || (value !== null && value > L.stage.possible)) return;
+  change({ type: 'score', match: match.id, shooter: pos.shooter, stage: pos.stage, value: value });
+  if (value !== null) {
+    // On to the next blank below this one, or stop if the list is finished.
+    d = data();
+    var list = cells(L), at = list.findIndex(isAt);
+    var next = list.slice(at + 1).concat(list.slice(0, at)).filter(function (c) { return hit(d, match, c.name, c.stage.number) === null; })[0];
+    if (next) { pos.shooter = next.name; pos.stage = next.stage.number; } else selected = false;
+  }
+  render();
+}
+function firstBlank() {
+  var d = data(), match = currentMatch(d); if (!match) return;
+  var fresh = !pos.stage, L = layout(d, match); if (!L.stage) return;
+  if (fresh) { // just opened this match: start at the first unfinished stage or shooter
+    var open = function (n, s) { return hit(d, match, n, s) === null; };
+    var s = L.stages.filter(function (x) { return L.names.some(function (n) { return open(n, x.number); }); })[0];
+    var who = L.names.filter(function (n) { return L.stages.some(function (x) { return open(n, x.number); }); })[0];
+    if (s) pos.stage = s.number;
+    if (who) pos.shooter = who;
+    L = layout(d, match);
+  }
+  var c = cells(L).filter(function (x) { return hit(d, match, x.name, x.stage.number) === null; })[0];
+  selected = !!c; if (c) { pos.shooter = c.name; pos.stage = c.stage.number; }
+}
+function resultsText() {
+  var d = data(), match = currentMatch(d);
+  return [match.id + ', ' + day(match.date), match.course].concat(d.scores.filter(function (r) { return r.match === match.id; })
+    .map(function (r) { var t = tally(d, r); t.name = r.shooter; return t; }).sort(function (a, b) { return b.hits - a.hits; })
+    .map(function (t, i) { return (i + 1) + '. ' + t.name + ' ' + t.hits + '/' + t.possible + ' (' + pct(t.hits, t.possible) + ')'; })).join('\n');
+}
+function shared(label) { shareLabel = label; render(); setTimeout(function () { shareLabel = 'Share results'; if (tab === 'match' && !dlg.open) render(); }, 3000); }
+var actions = {
+  share: function () { // sends plain text only, never the setup link
+    if (navigator.share) return navigator.share({ text: resultsText() }).catch(function () {});
+    navigator.clipboard.writeText(resultsText()).then(function () { shared('Copied, ready to paste'); }, function () { shared('Couldn\'t copy the results'); });
+  },
+  tab: function (v) { tab = v; render(); },
+  sync: function () { retry = 0; sync(); },
+  matches: function () { draftMatch = null; matchDialog(); },
+  squad: function () { squadDialog(); },
+  close: function () { dlg.close(); },
+  dismiss: function () { problems = []; render(); },
+  match: function (v) { matchId = v; store('match', v); pos = { stage: 0, shooter: '' }; selected = false; firstBlank(); dlg.close(); render(); },
+  order: function () { order = order === 'stage' ? 'shooter' : 'stage'; store('order', order); firstBlank(); render(); },
+  go: function (v) { if (order === 'stage') pos.stage = Number(v); else pos.shooter = v; firstBlank(); render(); },
+  next: function (v) { actions.go(v); },
+  resume: function () { firstBlank(); render(); },
+  pick: function (v) { if (order === 'stage') pos.shooter = v; else pos.stage = Number(v); selected = true; render(); },
+  hit: function (v) { record(Number(v)); },
+  clear: function () { record(null); },
+  addstray: function (v) { change({ type: 'shooter', name: v, nickname: '' }); render(); },
+  here: function (v, el) {
+    var d = data(), match = currentMatch(d), names = squad(d, match).filter(function (n) { return n !== v; });
+    if (el.checked) names.push(v);
+    rosters[match.id] = names; store('rosters', rosters); render();
+  }
+};
+document.addEventListener('click', function (e) {
+  var el = e.target.closest('[data-do]');
+  if (el && actions[el.dataset.do]) actions[el.dataset.do](el.dataset.v, el);
+});
+document.addEventListener('submit', function (e) {
+  e.preventDefault();
+  var f = e.target, v = function (n) { return f.elements[n].value.replace(/\s+/g, ' ').trim(); }, d;
+  if (f.dataset.form === 'setup') {
+    var found = /#s=([\w-]+)/.exec(v('link'));
+    if (found) location.hash = 's=' + found[1]; else { gateError = 'That isn\'t a setup link. Copy the whole link from the message.'; render(); }
+  } else if (f.dataset.form === 'pass') {
+    if (sending) return;
+    pass = document.getElementById('pass').value.trim(); store('pass', pass); gateError = ''; sync(); render();
+  } else if (f.dataset.form === 'match') {
+    draftMatch = { id: v('id'), date: v('date'), course: f.elements.course.value, location: v('location') };
+    d = data();
+    if (!draftMatch.id) return matchDialog('Give the match a name.');
+    if (d.matches.some(function (x) { return low(x.id) === low(draftMatch.id); })) return matchDialog('There is already a match called ' + draftMatch.id + '.');
+    change({ type: 'match', id: draftMatch.id, date: draftMatch.date, course: draftMatch.course, location: draftMatch.location });
+    tab = 'score'; actions.match(draftMatch.id); draftMatch = null;
+  } else if (f.dataset.form === 'shooter') {
+    var name = v('name'); d = data();
+    if (!name) return squadDialog('Type a name first.');
+    if (d.shooters.some(function (s) { return low(s.name) === low(name); })) return squadDialog(name + ' is already on the list.');
+    var match = currentMatch(d);
+    rosters[match.id] = squad(d, match).concat(name); store('rosters', rosters);
+    change({ type: 'shooter', name: name, nickname: '' }); render(); squadDialog();
+  }
+});
+
+/* Laptop: type the number, arrows to move, Backspace to clear. */
+var typed = '', typing = 0;
+document.addEventListener('keydown', function (e) {
+  if (dlg.open || tab !== 'score' || !server || !pass || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT/.test(e.target.tagName)) return;
+  var d = data(), match = currentMatch(d); if (!match) return;
+  var L = layout(d, match); if (!L.stage || !L.names.length) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    var list = cells(L), at = selected ? list.findIndex(isAt) + (e.key === 'ArrowDown' ? 1 : -1) : 0, c = list[Math.max(0, Math.min(list.length - 1, at))];
+    pos.shooter = c.name; pos.stage = c.stage.number; selected = true; render();
+  } else if (e.key === 'Backspace' && selected) { e.preventDefault(); record(null); }
+  else if (/^\d$/.test(e.key) && selected) {
+    clearTimeout(typing); typed += e.key;
+    var n = Number(typed), done = function () { typed = ''; if (n <= L.stage.possible) record(n); };
+    // "1" could be the start of 10, 11 or 12, so give it a moment.
+    if (typed.length === 1 && n > 0 && n * 10 <= L.stage.possible) typing = setTimeout(done, 700); else done();
+  }
+});
+window.addEventListener('hashchange', function () { if (/[#&]s=/.test(location.hash)) location.reload(); });
+window.addEventListener('online', function () { retry = 0; sync(); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { retry = 0; sync(); } });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+if (server) firstBlank();
+render(); sync();
+})();
+</script>
+</body>
+</html>
