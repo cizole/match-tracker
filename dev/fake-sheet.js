@@ -2,7 +2,7 @@
 // Code.gs can run on this computer without touching any real sheet.
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert'), crypto = require('crypto');
 
-const ROWS = { Scores: [1000, 20], Matches: [100, 6], Shooters: [100, 4], Stages: [60, 20], Leaderboard: [80, 12] };
+const ROWS = { Scores: [1000, 20], Matches: [100, 6], Shooters: [100, 4], Stages: [60, 20], Leaderboard: [80, 12], 'Match Day': [60, 6], 'Stage Stats': [45, 10] };
 
 function load(snapshot) {
   const tabs = {};
@@ -16,6 +16,12 @@ function load(snapshot) {
   let writing = () => {}; // lets a test break a write
   const sheet = name => ({
     getMaxRows: () => tabs[name].length,
+    getRangeList(list) {
+      assert.ok(list.length, 'empty range list');
+      const ranges = list.map(a => { const [, c, r, d, q] = /^([A-Z])(\d+)(?::([A-Z])(\d+))?$/.exec(a), n = x => x.charCodeAt(0) - 64; return sheet(name).getRange(+r, n(c), d ? q - r + 1 : 1, d ? n(d) - n(c) + 1 : 1); });
+      const all = f => function (v) { writing(); ranges.forEach(x => x[f](v)); return this; };
+      return { setNumberFormat: all('setNumberFormat'), setValue: all('setValue'), clearContent: all('clearContent') };
+    },
     getRange(r, c, h = 1, w = 1) {
       if (r < 1 || c < 1 || r + h - 1 > tabs[name].length) throw new Error('range out of bounds');
       return {

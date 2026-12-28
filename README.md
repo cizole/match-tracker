@@ -23,8 +23,8 @@ This repo holds no names, scores, passcodes or sheet links. Keep it that way: it
 ## View-only link
 
 On the Results screen, "Get a view-only link" makes a link anyone can open with no passcode. It shows
-results and season standings, up to a minute and a half behind, and the script refuses any change from it. It leaves out
-locations, nicknames and matches or courses nobody has shot yet. Anyone it is forwarded to can see the same.
+results, season standings and stage averages, up to a minute and a half behind, and the script refuses any change from it. It leaves out
+locations, nicknames, notes and matches or courses nobody has shot yet. Anyone it is forwarded to can see the same.
 "Turn off this link and make a new one" ends the old link and leaves scorers signed in. Changing `PASSCODE` does not
 end it. The code is `VIEW` in Script Properties; deleting that turns viewing off
 within a minute, until a scorer next asks for a link.
@@ -33,12 +33,21 @@ Somebody with either link could be a nuisance: 20 wrong passcodes block new sign
 flooding the script could slow or stop saving for a while. Scores wait safely on the device, and saving picks up when it stops.
 A new deployment ends it for good.
 
+## Changing the setup
+
+Any signed-in scorer can edit or delete matches, rename shooters, edit courses and stages, and set how many lowest
+matches are dropped. These need signal and go straight to the sheet, never through the queue. If somebody else changed the
+same thing first, nothing is saved and the page says so. Renaming takes the scores along, and the script remembers the last
+renames (`RENAMES` in Script Properties) so a device that was offline still saves to the right place. Before giving an old
+name to a different match or shooter, get every device to "All saved": late scores under that name go to whoever has it now. Edits that would
+leave scores without a stage are refused. A deleted match can only come back through File > Version history in the sheet.
+
 ## Upkeep
 
 Updating: Deploy > Manage deployments > Edit > New version keeps the same links.
 Locking every scorer out: change `PASSCODE` (this signs out every device within a minute; unsent scores
 stay on it). Never go back to an old passcode, because old devices would work again.
-`SECRET` and `MISSES` in Script Properties are made by the script; leave them alone. Killing a leaked link: first get every device to "All saved",
+`SECRET`, `MISSES` and `RENAMES` in Script Properties are made by the script; leave them alone. Killing a leaked link: first get every device to "All saved",
 then archive the deployment and make a new one. Every scorer then needs the new setup link, and viewers a new view-only link. Lost device: change `PASSCODE`.
 
 ## Testing

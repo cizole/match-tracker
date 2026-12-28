@@ -29,7 +29,7 @@ function doPost(e) {
  * The only way in. Nothing is read or changed without the passcode, or the device
  * key that a right passcode earns. A view link can read results and nothing else.
  * request = { pass: '...' } or { key: '...' }, plus batch: {...} to save changes,
- *           or link: 'get' / 'new' for the view link's code.
+ *           or edit: {...} to change the setup, or link: 'get' / 'new' for the view link's code.
  * request = { viewer: '...' } from a view link.
  */
 function api(request) {
@@ -44,6 +44,7 @@ function api(request) {
   var entry = checkEntry_(request);
   if (entry.error) return entry;
   var out = request.link ? { link: viewCode_(request.link === 'new') } :
+    request.edit ? saveEdit_(request.edit) :
     request.batch ? saveBatch_(request.batch) : { state: getState_() };
   if (entry.key) out.key = entry.key;
   return out;
@@ -205,6 +206,7 @@ function getState_() {
  *   { type: 'match',   id, date: 'yyyy-mm-dd', course, location }
  *   { type: 'shooter', name, nickname }
  *   { type: 'score',   match, shooter, stage: 1-12, value: number or null, was: [...] }
+ * A match or shooter also has a tag, a random text of its own.
  * was lists what the device knew to be in the cell. Anything else there means somebody
  * changed it since, so the score is handed back instead of overwriting theirs.
  * Every op says what the value should BE, so sending a batch twice is harmless.
@@ -224,8 +226,15 @@ function saveBatch_(batch) {
     if (!(Number(batch.seq) >= last)) return { error: 'failed', message: 'A newer change from this device got here first.' };
     cache.put(key, String(batch.seq), 21600);
     batch.ops.forEach(function (op) {
+      // An add that already got here must not come back, even if somebody has renamed it since.
+      var tag = op && typeof op.tag === 'string' && 'add_' + op.tag.slice(0, 40);
+      if (tag && cache.get(tag)) return;
       var problem = tryOp_(ss, op);
-      if (problem) rejected.push({ op: op, reason: problem });
+      if (!problem) { if (tag) note_(tag, 'yes', 21600); return; }
+      rejected.push({ op: op, reason: problem });
+      // Scores meant for a name that was refused must not follow an older rename to somewhere else.
+      if (op && op.type === 'match') forgetRename_('match', clean_(op.id, 60));
+      if (op && op.type === 'shooter') forgetRename_('shooter', clean_(op.name, 40));
     });
     seen_ = {};
     return { state: readState_(ss), rejected: rejected };
@@ -235,10 +244,10 @@ function saveBatch_(batch) {
 }
 
 /** One change the sheet will not take must not hold up the rest. Google has brief hiccups, so try twice. */
-function tryOp_(ss, op) {
+function tryOp_(ss, op, apply) {
   for (var tries = 1; ; tries++) {
     try {
-      var problem = applyOp_(ss, op);
+      var problem = (apply || applyOp_)(ss, op);
       SpreadsheetApp.flush();
       return problem;
     } catch (err) {
@@ -258,19 +267,24 @@ function applyOp_(ss, op) {
 
 function addMatch_(ss, op) {
   var id = clean_(op.id, 60);
-  var course = clean_(op.course, 60);
+  var course = String(op.course), listed = function (c) { return readStages_(ss).some(function (s) { return s.course === c; }); };
+  if (!listed(course)) course = clean_(course, 60);
+  if (!listed(course)) course = renamed_('course', course) || course;
   if (!id) return 'The match needs a name.';
   if (unsafe_(id) || unsafe_(clean_(op.location, 60))) return UNSAFE_NAME;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(op.date || '')) return 'The match needs a date.';
-  if (!readStages_(ss).some(function (s) { return s.course === course; })) {
+  if (!listed(course)) {
     return 'That course is not on the Stages tab.';
   }
   if (readMatches_(ss).some(function (m) { return same_(m.id, id); })) return null;
+  var problem = misfit_(ss, [id], course, readStages_(ss)); // scores can be there before the match is
+  if (problem) return problem;
 
   var sh = ss.getSheetByName('Matches');
   var row = firstEmptyRow_(sh, 1);
   if (!row) return 'The Matches tab is full.';
   putRow_(sh, row, [1, 3, 4], [id, op.date, course, clean_(op.location, 60)]);
+  forgetRename_('match', id);
   seen_ = {};
   return null;
 }
@@ -285,6 +299,7 @@ function addShooter_(ss, op) {
   var row = firstEmptyRow_(sh, 1);
   if (!row) return 'The Shooters tab is full.';
   putRow_(sh, row, [1, 2], [name, clean_(op.nickname, 40), true]);
+  forgetRename_('shooter', name);
   seen_ = {};
   return null;
 }
@@ -294,8 +309,9 @@ function setScore_(ss, op) {
   if (typeof stage !== 'number' || !blank && typeof value !== 'number') return 'That is not a score.';
   if (stage % 1 !== 0 || stage < 1 || stage > STAGES_MAX) return 'That stage does not exist.';
 
-  var match = find_(readMatches_(ss), 'id', op.match);
-  if (!match) return 'The match "' + op.match + '" is not on the Matches tab. If it was renamed there, change the name back first.';
+  var match = find_(readMatches_(ss), 'id', op.match) || find_(readMatches_(ss), 'id', renamed_('match', op.match));
+  if (!match) return 'The match "' + op.match + '" is not in the sheet. It may have been deleted, or renamed there by hand.';
+  var shooter = find_(readShooters_(ss), 'name', op.shooter) ? op.shooter : renamed_('shooter', op.shooter) || op.shooter;
   var info = readStages_(ss).filter(function (s) {
     return s.course === match.course && s.number === stage;
   })[0];
@@ -308,7 +324,7 @@ function setScore_(ss, op) {
   var rows = sh.getRange(2, 1, sh.getMaxRows() - 1, 2 + STAGES_MAX).getValues();
   var at = -1, free = -1;
   for (var i = 0; i < rows.length; i++) {
-    if (same_(rows[i][0], match.id) && same_(rows[i][1], op.shooter)) { at = i; break; }
+    if (same_(rows[i][0], match.id) && same_(rows[i][1], shooter)) { at = i; break; }
     if (free < 0 && rows[i].join('') === '') free = i;
   }
 
@@ -321,7 +337,7 @@ function setScore_(ss, op) {
 
   if (at < 0) {
     if (blank) return null;
-    var known = find_(readShooters_(ss), 'name', op.shooter);
+    var known = find_(readShooters_(ss), 'name', shooter);
     if (!known) return op.shooter + ' is not on the Shooters tab.';
     if (free < 0) return 'The Scores tab is full.';
     var row = [match.id, known.name];
@@ -339,36 +355,382 @@ function setScore_(ss, op) {
   return null;
 }
 
+/* ---------------------------------------------------------------- editing the setup */
+
+/**
+ * One change to the setup, made while the device has signal. Then the fresh state.
+ *   { type: 'match',    id, to: { id, date, course, location, notes }, was: {...} }
+ *   { type: 'shooter',  name, to: { name, nickname, active }, was: {...} }
+ *   { type: 'course',   course ('' for a new one), to, stages: [{ number, name, possible }], was: [...] }
+ *                       no stages removes the course
+ *   { type: 'assign',   kind: 'match' or 'shooter', from, to }   scores under a name that isn't on the list
+ *   { type: 'drop',     kind: 'match' or 'shooter', name, was: {...}, scores: how many the person was told about }
+ *   { type: 'dropLowest', value, was }
+ * was is what the device showed. If the sheet has something else by now, nothing is changed.
+ * Sending the same edit twice is harmless, in case only the answer got lost.
+ */
+function saveEdit_(edit) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var problem = tryOp_(ss, edit, applyEdit_);
+    CacheService.getScriptCache().remove('results');
+    seen_ = {};
+    var out = { state: readState_(ss) };
+    if (problem) out.problem = problem; else out.done = true;
+    if (!problem) CacheService.getScriptCache().remove('adding');
+    return out;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function applyEdit_(ss, e) {
+  if (!e || typeof e !== 'object') return 'Unknown change.';
+  if (e.type === 'match') return editMatch_(ss, e, e.to || {}, e.was || {});
+  if (e.type === 'shooter') return editShooter_(ss, e, e.to || {}, e.was || {});
+  if (e.type === 'course') return editCourse_(ss, e);
+  if (e.type === 'assign') return assign_(ss, e);
+  if (e.type === 'drop' && e.kind === 'match') return dropMatch_(ss, e);
+  if (e.type === 'drop' && e.kind === 'shooter') return dropShooter_(ss, e);
+  if (e.type === 'dropLowest') return dropLowest_(ss, e);
+  return 'Unknown change.';
+}
+
+var CHANGED = 'It was changed in the sheet since you opened it. Look at it again, then make your change.';
+
+function editMatch_(ss, e, to, was) {
+  var old = String(e.id), next = { id: keep_(to.id, was.id, 60), date: String(to.date || ''), course: keep_(to.course, was.course, 60), location: keep_(to.location, was.location, 60), notes: keep_(to.notes, was.notes, 500) };
+  if (!next.id.trim()) return 'The match needs a name.';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(next.date)) return 'The match needs a date.';
+  var row = rowOf_(ss, 'Matches', 5, old) || (renamed_('match', old) === next.id && rowOf_(ss, 'Matches', 5, next.id));
+  if (!row) return 'That match is no longer in the sheet.';
+  var now = matchFrom_(ss, body_(ss, 'Matches', 5)[row - 2]), fields = ['id', 'date', 'course', 'location', 'notes'];
+  if (!alike_(now, was, fields) && !alike_(now, next, fields)) return CHANGED;
+  if (next.id !== now.id && unsafe_(next.id) || next.location !== now.location && unsafe_(next.location)) return UNSAFE_NAME;
+  if (next.notes !== now.notes && /^[=+\-@']/.test(next.notes)) return 'Notes can\'t start with = + - @ or \'';
+  if (!readStages_(ss).some(function (s) { return s.course === next.course; })) return 'That course is not on the Stages tab.';
+  var there = rowOf_(ss, 'Matches', 5, next.id);
+  if (there && there !== row && !same_(next.id, now.id)) return 'There is already a match called ' + next.id + '.';
+  var problem = next.id !== old && twins_(ss, 'Matches', 5, old) || clash_(ss, 0, old, next.id);
+  if (!problem && next.course !== now.course) problem = misfit_(ss, [old, now.id], next.course, readStages_(ss));
+  if (problem) return problem;
+
+  if (next.id !== old) addRename_('match', old, next.id);
+  putRow_(ss.getSheetByName('Matches'), row, [1, 3, 4, 5], [next.id, next.date, next.course, next.location, next.notes]);
+  if (next.id !== old) renameCells_(ss, 'Scores', 0, old, next.id);
+  retarget_(ss, 'Match Day', old, next.id);
+  return null;
+}
+
+function editShooter_(ss, e, to, was) {
+  var old = String(e.name), next = { name: keep_(to.name, was.name, 40), nickname: keep_(to.nickname, was.nickname, 40), active: to.active === true };
+  if (!next.name.trim()) return 'The shooter needs a name.';
+  var row = rowOf_(ss, 'Shooters', 3, old) || (renamed_('shooter', old) === next.name && rowOf_(ss, 'Shooters', 3, next.name));
+  if (!row) return 'That shooter is no longer in the sheet.';
+  var now = shooterFrom_(body_(ss, 'Shooters', 3)[row - 2]), fields = ['name', 'nickname', 'active'];
+  if (!alike_(now, was, fields) && !alike_(now, next, fields)) return CHANGED;
+  if (next.name !== now.name && unsafe_(next.name) || next.nickname !== now.nickname && unsafe_(next.nickname)) return UNSAFE_NAME;
+  var there = rowOf_(ss, 'Shooters', 3, next.name);
+  if (there && there !== row && !same_(next.name, now.name)) return 'There is already a shooter called ' + next.name + '.';
+  var problem = next.name !== old && twins_(ss, 'Shooters', 3, old) || clash_(ss, 1, old, next.name);
+  if (problem) return problem;
+
+  if (next.name !== old) addRename_('shooter', old, next.name);
+  putRow_(ss.getSheetByName('Shooters'), row, [1, 2], [next.name, next.nickname, next.active]);
+  if (next.name !== old) renameCells_(ss, 'Scores', 1, old, next.name);
+  retarget_(ss, 'Stage Stats', old, next.name);
+  return null;
+}
+
+function editCourse_(ss, e) {
+  var old = String(e.course || ''), was = old && Array.isArray(e.was) ? e.was.filter(Boolean) : [];
+  if (!Array.isArray(e.stages) || e.stages.length > STAGES_MAX) return 'A course can have up to ' + STAGES_MAX + ' stages.';
+  var next = e.stages.map(function (s) {
+    s = s || {};
+    var before = was.filter(function (w) { return w.number === s.number; })[0] || {};
+    return { number: s.number, name: keep_(s.name, before.name, 60), possible: s.possible };
+  });
+  var to = next.length ? keep_(e.to, old, 60) : old;
+  if (!to.trim()) return 'The course needs a name.';
+  var all = readStages_(ss), listed = function (c) { return all.filter(function (s) { return s.course === c; }); };
+  // A rename that Google cut short leaves stages under both names. Trying again finishes it.
+  var moving = old && to !== old && (same_(old, to) || renamed_('course', old) === to);
+  if (old && !listed(old).length && !(moving && listed(to).length)) return next.length ? 'That course is no longer in the sheet.' : null;
+  var now = !old ? listed(to) : moving ? listed(old).concat(listed(to)) : listed(old);
+  var adding = JSON.stringify([to, next]), finished = alikeStages_(now, next);
+  var expected = finished || (old ? alikeStages_(now, was) || was.length && halfway_(now, was, next, old, to) :
+    !now.length || CacheService.getScriptCache().get('adding') === adding && now.every(function (s) { return next.some(function (n) { return alikeStage_(s, n); }); }));
+  var taken = 'There is already a course called ' + to + '.';
+  if (to !== old && all.some(function (s) { return s.course !== old && s.course !== to && same_(s.course, to); })) return taken;
+  if (old && to !== old && listed(to).length && !(moving && expected)) return taken;
+  if (!expected) return old ? CHANGED : taken;
+  if (to !== old && !listed(to).length && unsafe_(to)) return UNSAFE_NAME;
+  var before = {}, used = {}, problem = null;
+  now.forEach(function (s) { before[s.number] = s; });
+  next.forEach(function (s) {
+    var had = before[s.number];
+    if (typeof s.number !== 'number' || s.number % 1 !== 0 || s.number < 1 || s.number > STAGES_MAX || used[s.number]) problem = problem || 'The stage numbers must run from 1 to ' + STAGES_MAX + '.';
+    else if (!s.name.trim()) problem = problem || 'Stage ' + s.number + ' needs a name.';
+    else if (unsafe_(s.name) && !(had && had.name === s.name)) problem = problem || UNSAFE_NAME;
+    else if (typeof s.possible !== 'number' || s.possible % 1 !== 0 || s.possible < 1 || s.possible > 50) problem = problem || 'Stage ' + s.number + ' needs between 1 and 50 possible.';
+    // The page shows at most 50, so 50 may stand for a bigger number typed in the sheet.
+    else if (had && s.possible === 50 && had.possible > 50) s.possible = had.possible;
+    used[s.number] = s;
+  });
+  if (problem) return problem;
+
+  var matches = readMatches_(ss).filter(function (m) { return old && m.course === old || moving && m.course === to; }).map(function (m) { return m.id; });
+  if (!next.length && matches.length) return 'It is the course for ' + matches[0] + '. Give that match another course first.';
+  // Only stages that were taken away or made smaller can stop fitting the scores already there.
+  var tighter = now.filter(function (s) { return !used[s.number] || used[s.number].possible < s.possible; }).map(function (s) { return s.number; });
+  problem = tighter.length && misfit_(ss, matches, to, next.map(function (s) { return { course: to, number: s.number, name: s.name, possible: s.possible }; }), tighter);
+  if (problem) return problem;
+  if (!old && finished) return null;
+
+  // Work out every row first, so a full tab is noticed before anything is written.
+  var plan = {}, at = {}, free = [];
+  body_(ss, 'Stages', 4).forEach(function (r, i) {
+    if (r.join('').trim() === '') return free.push(i + 2);
+    var course = String(r[0]), n = Number(r[1]);
+    if (!(old && course === old) && !((moving || !old) && course === to)) return;
+    if (used[n] && !at[n]) at[n] = i + 2; else if (n >= 1 && n <= STAGES_MAX) plan[i + 2] = ['', '', '', ''];
+  });
+  // A new course goes below the others, so the tab stays in groups while there is room.
+  next.forEach(function (s) {
+    if (!at[s.number]) at[s.number] = free.shift();
+    if (at[s.number]) plan[at[s.number]] = [to, s.number, s.name, s.possible]; else problem = 'The Stages tab is full.';
+  });
+  if (problem) return problem;
+
+  if (!old) note_('adding', adding, 600);
+  if (old && to !== old) addRename_('course', old, to);
+  putRows_(ss.getSheetByName('Stages'), plan);
+  if (!old) forgetRename_('course', to);
+  if (old && to !== old) renameCells_(ss, 'Matches', 2, old, to, true);
+  return null;
+}
+
+/** True if every stage is either still as it was or already as it will be, with none missing that should be in both. */
+function halfway_(now, was, next, old, to) {
+  var has = function (list, s) { return list.some(function (x) { return alikeStage_(s, x); }); }, seen = {};
+  return now.every(function (s) {
+    if (seen[s.number]) return false;
+    seen[s.number] = true;
+    return (to === old || s.course === old) && has(was, s) || s.course === to && has(next, s);
+  }) && was.every(function (w) { return seen[w.number] || !next.some(function (n) { return n.number === w.number; }); });
+}
+
+/** Scores under a name that isn't on the list, moved to one that is. */
+function assign_(ss, e) {
+  var col = e.kind === 'match' ? 0 : e.kind === 'shooter' ? 1 : -1, tab = col ? 'Shooters' : 'Matches', cols = col ? 3 : 5;
+  if (col < 0) return 'Unknown change.';
+  var from = String(e.from), row = rowOf_(ss, tab, cols, e.to);
+  if (!from.trim()) return 'Those scores have no name. Fill it in on the Scores tab of the sheet.';
+  if (!row) return 'That name is no longer in the sheet.';
+  var own = rowOf_(ss, tab, cols, from);
+  if (own && own !== row) return from + ' is on the list now, so nothing was moved.';
+  var to = String(body_(ss, tab, cols)[row - 2][0]), problem = clash_(ss, col, from, to), seen = {};
+  scoreRows_(ss, col, from).forEach(function (s) {
+    var other = (col ? s.match : s.shooter).toLowerCase();
+    if (seen['x' + other]) problem = problem || (col ? from + ' is in ' + s.match : s.shooter + ' is in ' + from) + ' twice. Take one of the rows out on the Scores tab first.';
+    seen['x' + other] = true;
+  });
+  if (!problem && !col) problem = misfit_(ss, [from], String(body_(ss, tab, cols)[row - 2][2]), readStages_(ss));
+  if (problem) return problem;
+  addRename_(e.kind, from, to);
+  renameCells_(ss, 'Scores', col, from, to);
+  return null;
+}
+
+function dropMatch_(ss, e) {
+  var row = rowOf_(ss, 'Matches', 5, e.name), rows = scoreRows_(ss, 0, e.name), n = 0, newer = renamed_('match', e.name);
+  if (!row) return newer ? 'It is called ' + newer + ' now, so nothing was deleted.' : null;
+  var problem = twins_(ss, 'Matches', 5, e.name);
+  if (problem) return problem;
+  // Pressing Delete again must not hit a new match that was given the same name.
+  if (!alike_(matchFrom_(ss, body_(ss, 'Matches', 5)[row - 2]), e.was || {}, ['id', 'date', 'course'])) return CHANGED;
+  rows.forEach(function (r) { r.hits.forEach(function (h) { if (h !== null) n++; }); });
+  if (typeof e.scores !== 'number' || n > e.scores) return 'It has ' + n + ' scores now, more than when you opened it. Look at it again first.';
+  // The scores go first. If Google stops halfway, the match is still there to delete again.
+  if (rows.length) ss.getSheetByName('Scores').getRangeList(rows.map(function (r) { return 'A' + r.row + ':N' + r.row; })).clearContent();
+  forgetRename_('match', e.name, 'to');
+  ss.getSheetByName('Matches').getRange(row, 1, 1, 5).clearContent();
+  return null;
+}
+
+function dropShooter_(ss, e) {
+  var row = rowOf_(ss, 'Shooters', 3, e.name), newer = renamed_('shooter', e.name);
+  if (!row) return newer ? 'They are called ' + newer + ' now, so nobody was removed.' : null;
+  if (scoreRows_(ss, 1, e.name).length) return e.name + ' has scores, so they can\'t be removed. Take them out of the season standings instead.';
+  var problem = twins_(ss, 'Shooters', 3, e.name);
+  if (problem) return problem;
+  forgetRename_('shooter', e.name, 'to');
+  ss.getSheetByName('Shooters').getRange(row, 1, 1, 3).clearContent();
+  return null;
+}
+
+function dropLowest_(ss, e) {
+  var sh = ss.getSheetByName('Leaderboard');
+  if (!sh) return 'The sheet has no tab called Leaderboard.';
+  if (typeof e.value !== 'number' || e.value % 1 !== 0 || e.value < 0 || e.value > 20) return 'That is not a number of matches.';
+  var now = readDrop_(ss);
+  if (now === e.value) return null;
+  if (now !== e.was) return CHANGED;
+  sh.getRange(2, 2).setValue(e.value);
+  return null;
+}
+
+/** The sheet row with this name in the first column, spelled exactly or failing that in other capitals. 0 if none. */
+function rowOf_(ss, tab, cols, name) {
+  var rows = body_(ss, tab, cols), i;
+  for (i = 0; i < rows.length; i++) if (hasFirst_(rows[i]) && String(rows[i][0]) === String(name)) return i + 2;
+  for (i = 0; i < rows.length; i++) if (hasFirst_(rows[i]) && same_(rows[i][0], name)) return i + 2;
+  return 0;
+}
+
+/** With the same name on the list twice there is no telling whose scores are whose. */
+function twins_(ss, tab, cols, name) {
+  var n = body_(ss, tab, cols).filter(function (r) { return hasFirst_(r) && same_(r[0], name); }).length;
+  return n > 1 ? name + ' is on the ' + tab + ' tab more than once. Take the extra one out in the sheet first.' : null;
+}
+
+/** Rows of the Scores tab for a match (col 0) or a shooter (col 1). */
+function scoreRows_(ss, col, name) {
+  var out = [];
+  body_(ss, 'Scores', 2 + STAGES_MAX).forEach(function (r, i) {
+    if (hasFirst_(r) && same_(r[col], name)) out.push({ row: i + 2, match: String(r[0]), shooter: String(r[1]), hits: r.slice(2).map(function (v) { return typeof v === 'number' ? v : null; }) });
+  });
+  return out;
+}
+
+/** Two rows for the same shooter in the same match would count twice. */
+function clash_(ss, col, from, to) {
+  if (from === to) return null;
+  var mine = col ? 'shooter' : 'match', other = col ? 'match' : 'shooter', rows = scoreRows_(ss, col, from);
+  if (!same_(from, to)) rows = rows.concat(scoreRows_(ss, col, to));
+  var both = rows.filter(function (a) { return rows.some(function (b) { return a[mine] !== b[mine] && same_(a[other], b[other]); }); })[0];
+  return both ? (col ? to + ' already has scores in ' + both.match : both.shooter + ' already has scores in ' + to) + ', so the two can\'t be put together.' : null;
+}
+
+/** The first score in these matches that this course has no room for. only limits it to some stage numbers. */
+function misfit_(ss, matches, course, stages, only) {
+  var by = {}, problem = null;
+  stages.forEach(function (s) { if (s.course === course) by[s.number] = s; });
+  body_(ss, 'Scores', 2 + STAGES_MAX).forEach(function (r) {
+    if (problem || !hasFirst_(r) || !matches.some(function (m) { return same_(m, r[0]); })) return;
+    r.slice(2).forEach(function (v, i) {
+      if (problem || typeof v !== 'number' || only && only.indexOf(i + 1) < 0) return;
+      if (!by[i + 1]) problem = r[1] + ' has a score on stage ' + (i + 1) + ' in ' + r[0] + ', and ' + course + ' would have no stage ' + (i + 1) + '.';
+      else if (v > by[i + 1].possible) problem = r[1] + ' has ' + v + ' on stage ' + (i + 1) + ' in ' + r[0] + ', and only ' + by[i + 1].possible + ' would be possible.';
+    });
+  });
+  return problem;
+}
+
+/** Change a name everywhere in one column, touching only the cells that hold it. */
+function renameCells_(ss, tab, col, from, to, exact) {
+  var letter = 'ABCDE'.charAt(col), cells = [];
+  body_(ss, tab, tab === 'Scores' ? 2 + STAGES_MAX : 5).forEach(function (r, i) {
+    if (hasFirst_(r) && (exact ? String(r[col]) === from : same_(r[col], from)) && String(r[col]) !== to) cells.push(letter + (i + 2));
+  });
+  if (cells.length) ss.getSheetByName(tab).getRangeList(cells).setNumberFormat('@').setValue(to);
+}
+
+/** Match Day and Stage Stats have a name picked in B2. It follows a rename. */
+function retarget_(ss, tab, from, to) {
+  var sh = ss.getSheetByName(tab);
+  if (!sh || from === to || !same_(sh.getRange(2, 2).getValue(), from)) return;
+  sh.getRange(2, 2).setNumberFormat('@').setValue(to);
+}
+
+function alike_(a, b, fields) { return fields.every(function (f) { return a[f] === b[f]; }); }
+
+function alikeStages_(a, b) {
+  return a.length === b.length && a.every(function (s) { return b.some(function (t) { return alikeStage_(s, t); }); });
+}
+
+function alikeStage_(a, b) { return alike_(a, b, ['number', 'name']) && Math.min(a.possible, 50) === Math.min(b.possible, 50); }
+
+/** What was typed, tidied up. If it only differs from what was there in spaces, the cell keeps what it has. */
+function keep_(typed, was, max) {
+  var had = typeof was === 'string' ? was : '';
+  return clean_(typed, 5000) === clean_(had, 5000) ? had : clean_(typed, Math.max(max, had.length));
+}
+
+/**
+ * New names for old ones. A device that was offline during a rename still sends the old
+ * name, and its scores must go to the right place.
+ */
+function renames_() { return JSON.parse(noted_('renames', renamesNow_)); }
+
+function renamesNow_() { return PropertiesService.getScriptProperties().getProperty('RENAMES') || '[]'; }
+
+function renamed_(kind, name) {
+  var r = renames_().filter(function (x) { return x.kind === kind && same_(x.from, name); })[0];
+  return r ? r.to : '';
+}
+
+/** Call only while holding the lock. */
+function addRename_(kind, from, to) {
+  if (same_(from, to) || !from.trim() || from.length > 200) return;
+  var list = JSON.parse(renamesNow_()).filter(function (r) { return r.kind !== kind || !same_(r.from, from) && !same_(r.from, to); });
+  list.forEach(function (r) { if (r.kind === kind && same_(r.to, from)) r.to = to; });
+  list.push({ kind: kind, from: from, to: to });
+  // Google allows 9 KB here. The oldest go first.
+  while (list.length > 60 || JSON.stringify(list).replace(/[^\x00-\x7f]/g, '123').length > 8000) list.shift();
+  var text = JSON.stringify(list);
+  PropertiesService.getScriptProperties().setProperty('RENAMES', text);
+  note_('renames', text, 60);
+}
+
+/** A name that is in use again no longer points anywhere else. With end 'to': nothing points to this name any more. */
+function forgetRename_(kind, name, end) {
+  var hit = function (r) { return r.kind === kind && same_(r[end || 'from'], name); };
+  if (!renames_().some(hit)) return;
+  var text = JSON.stringify(JSON.parse(renamesNow_()).filter(function (r) { return !hit(r); }));
+  PropertiesService.getScriptProperties().setProperty('RENAMES', text);
+  note_('renames', text, 60);
+}
+
 /* ---------------------------------------------------------------- reading */
 
 function readState_(ss) {
-  var board = ss.getSheetByName('Leaderboard');
   return {
     matches: readMatches_(ss),
     shooters: readShooters_(ss),
     stages: readStages_(ss),
     scores: readScores_(ss),
-    dropLowest: Math.max(0, Math.floor(Number(board && board.getRange(2, 2).getValue()) || 0))
+    dropLowest: readDrop_(ss),
+    renames: renames_()
   };
 }
 
+function readDrop_(ss) {
+  var board = ss.getSheetByName('Leaderboard');
+  return Math.max(0, Math.floor(Number(board && board.getRange(2, 2).getValue()) || 0));
+}
+
 function readMatches_(ss) {
-  var tz = ss.getSpreadsheetTimeZone();
-  return body_(ss, 'Matches', 4).filter(hasFirst_).map(function (r) {
-    return {
-      id: String(r[0]),
-      date: r[1] instanceof Date ? Utilities.formatDate(r[1], tz, 'yyyy-MM-dd') : '',
-      course: String(r[2]),
-      location: String(r[3])
-    };
-  });
+  return body_(ss, 'Matches', 5).filter(hasFirst_).map(function (r) { return matchFrom_(ss, r); });
+}
+
+function matchFrom_(ss, r) {
+  return {
+    id: String(r[0]),
+    date: r[1] instanceof Date ? Utilities.formatDate(r[1], ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd') : '',
+    course: String(r[2]),
+    location: String(r[3]),
+    notes: String(r[4])
+  };
 }
 
 function readShooters_(ss) {
-  return body_(ss, 'Shooters', 3).filter(hasFirst_).map(function (r) {
-    return { name: String(r[0]), nickname: String(r[1]), active: r[2] === true };
-  });
+  return body_(ss, 'Shooters', 3).filter(hasFirst_).map(shooterFrom_);
 }
+
+function shooterFrom_(r) { return { name: String(r[0]), nickname: String(r[1]), active: r[2] === true }; }
 
 function readStages_(ss) {
   return body_(ss, 'Stages', 4).filter(hasFirst_).map(function (r) {
@@ -412,6 +774,16 @@ function firstEmptyRow_(sh, col) {
 function putRow_(sh, row, textCols, values) {
   textCols.forEach(function (col) { sh.getRange(row, col).setNumberFormat('@'); });
   sh.getRange(row, 1, 1, values.length).setValues([values]);
+}
+
+/** The same for several rows of the Stages tab, { row: values }. Rows next to each other go in one write. */
+function putRows_(sh, plan) {
+  var rows = Object.keys(plan).map(Number).sort(function (a, b) { return a - b; });
+  for (var i = 0, n; i < rows.length; i += n) {
+    for (n = 1; rows[i + n] === rows[i] + n; ) n++;
+    [1, 3].forEach(function (col) { sh.getRange(rows[i], col, n, 1).setNumberFormat('@'); });
+    sh.getRange(rows[i], 1, n, 4).setValues(rows.slice(i, i + n).map(function (r) { return plan[r]; }));
+  }
 }
 
 function clean_(v, max) {

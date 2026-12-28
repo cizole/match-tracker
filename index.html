@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="Match Tracker">
 <title>Match Tracker</title>
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zCejyIGMDTJpyyHv3mOfRIjEfoOuXBFLoU10OG5ZmSw='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nG5yIlIYcC4rypKbY2KU3Ozi5qtoFl/4UzNUeKPFiBk='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
 <style>
@@ -22,7 +22,7 @@
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; background: var(--ground); }
 body { overflow: hidden; -webkit-text-size-adjust: 100%; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 2px var(--paint); }
 [hidden] { display: none !important; }
@@ -115,9 +115,20 @@ dialog::backdrop { background: rgba(21, 35, 26, .6); }
 label.check { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 14px; font-size: 18px; font-weight: 600; }
 label.check input { width: 26px; height: 26px; accent-color: var(--field); }
 label.field { display: block; font-size: 15px; font-weight: 600; margin-bottom: 12px; }
-label.field input, label.field select { display: block; width: 100%; min-height: 50px; margin-top: 4px; padding: 8px 12px; font-size: 17px; border: 2px solid var(--line); border-radius: 8px; background: var(--plate); }
+label.field input, label.field select, label.field textarea { display: block; width: 100%; min-height: 50px; margin-top: 4px; padding: 8px 12px; font-size: 17px; border: 2px solid var(--line); border-radius: 8px; background: var(--plate); }
 .error { color: var(--miss); font-weight: 600; min-height: 1.3em; }
 .box > p { margin-bottom: 12px; }
+.duo { display: flex; align-items: center; }
+.duo .pick { flex: 1; min-width: 0; }
+.duo > .link { flex: none; min-height: 58px; padding: 0 16px; }
+.big.danger { background: var(--miss); color: #fff; }
+.stage { display: grid; grid-template-columns: 30px minmax(0, 1fr) 84px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.stage b { text-align: center; }
+.stage input { width: 100%; min-height: 48px; padding: 8px 10px; font-size: 17px; border: 2px solid var(--line); border-radius: 8px; background: var(--plate); }
+.stage small { color: var(--steel); font-size: 14px; }
+.page .field { max-width: 1100px; }
+.page .field select { max-width: 340px; }
+td.by { text-align: left; white-space: normal; min-width: 150px; }
 .gate { height: 100%; overflow: auto; display: grid; place-content: center; padding: 24px; grid-template-columns: min(420px, 100%); gap: 10px; }
 .gate h1 { font-size: 30px; font-weight: 800; }
 .gate p { line-height: 1.5; }
@@ -201,6 +212,7 @@ if (!view) {
 var pass = '', key = load('key', ''), server = tidy(load('state', null)), queue = load('queue', []);
 var matchId = view ? '' : load('match', ''), rosters = load('rosters', {}), order = load('order', 'stage');
 var tab = view ? 'match' : 'score', pos = { stage: 0, shooter: '' }, selected = false;
+var who = load('who', ''); // whose stage averages are showing
 var client = Math.random().toString(36).slice(2);
 // Numbers every request from this device, so the sheet can ignore one that turns up late.
 var device = load('device', '') || client, seq = Number(load('seq', 0)) || 0;
@@ -219,13 +231,14 @@ function tidy(s) {
   var num = function (v, max) { v = Math.floor(Number(v)); return v > 0 ? Math.min(v, max) : 0; };
   try {
     return {
-      matches: s.matches.map(function (m) { return { id: String(m.id), date: /^\d{4}-\d\d-\d\d$/.test(m.date) ? m.date : '', course: String(m.course), location: String(m.location || '') }; }),
+      matches: s.matches.map(function (m) { return { id: String(m.id), date: /^\d{4}-\d\d-\d\d$/.test(m.date) ? m.date : '', course: String(m.course), location: String(m.location || ''), notes: String(m.notes || '') }; }),
       shooters: s.shooters.map(function (p) { return { name: String(p.name), nickname: String(p.nickname || ''), active: p.active === true }; }),
       stages: s.stages.map(function (g) { return { course: String(g.course), number: num(g.number, 12), name: String(g.name), possible: num(g.possible, 50) }; }),
       scores: s.scores.map(function (r) {
         return { match: String(r.match), shooter: String(r.shooter), hits: Array(12).fill(null).map(function (x, i) { return typeof r.hits[i] === 'number' && isFinite(r.hits[i]) ? r.hits[i] : null; }) };
       }),
-      dropLowest: num(s.dropLowest, 99)
+      dropLowest: num(s.dropLowest, 99),
+      renames: (Array.isArray(s.renames) ? s.renames : []).map(function (n) { return { kind: String(n.kind), from: String(n.from), to: String(n.to) }; })
     };
   } catch (e) { return null; }
 }
@@ -271,9 +284,10 @@ function sync() {
     if (!fresh) return failed('The sheet sent an answer this page can\'t read.');
     if (!view && r.key) { store('sheet', sheetId); key = r.key; store('key', key); pass = ''; }
     var first = !server;
-    server = fresh; store('state', server);
+    queue = queue.filter(function (op) { return going.indexOf(op) < 0; });
+    follow(fresh); server = fresh; store('state', server);
     if (view) store('at', Date.now()); else if (first) firstBlank();
-    queue = queue.filter(function (op) { return going.indexOf(op) < 0; }); store('queue', queue);
+    store('queue', queue);
     if (!view && r.rejected && r.rejected.length) { problems = problems.concat(r.rejected); store('problems', problems); }
     most = Math.min(15, most * 2); trouble = ''; fault = ''; retry = 0; gateError = '';
     render();
@@ -288,12 +302,74 @@ function failed(message) {
 }
 function change(op) {
   if (view || !mine()) return;
+  if (op.type !== 'score' && !op.tag) op.tag = Date.now().toString(36) + Math.random().toString(36).slice(2, 12); // so the sheet can tell a repeat from a new one
   queue.push(op);
   if (!sending) queue = compact(queue);
   problems = problems.filter(function (p) { return !sameCell(p.op, op); }); store('problems', problems);
   warning = store('queue', queue) ? '' : 'This browser is not letting the page save on the device. Keep it open until everything is saved.';
   clearTimeout(timer);
   timer = setTimeout(sync, 700);
+}
+/* A match or shooter renamed on some device keeps its place on this one, unsent scores and all. */
+function follow(fresh) {
+  if (view) return;
+  fresh.renames.forEach(function (n) {
+    var isMatch = n.kind === 'match', list = isMatch ? fresh.matches.map(function (m) { return m.id; }) : n.kind === 'shooter' ? fresh.shooters.map(function (s) { return s.name; }) : [];
+    var is = function (name) { return function (x) { return low(x) === low(name); }; }, now = list.indexOf(n.to) >= 0 ? n.to : list.filter(is(n.to))[0];
+    // Not if the old name is in use again, in the sheet or about to be.
+    if (!now || !n.from.trim() || list.concat(queue.map(function (op) { return op.type === n.kind ? isMatch ? op.id : op.name : ''; })).some(is(n.from))) return;
+    var swap = function (v) { return low(v) === low(n.from) ? now : v; };
+    if (isMatch) {
+      if (matchId) matchId = swap(matchId);
+      if (pos.match === low(n.from)) pos.match = low(now);
+      var a = 'match ' + low(n.from), b = 'match ' + low(now);
+      [rosters, shown].forEach(function (o) { if (o[a]) { o[b] = o[b] || o[a]; delete o[a]; } });
+    } else {
+      pos.shooter = swap(pos.shooter); who = swap(who);
+      [rosters, shown].forEach(function (o) { Object.keys(o).forEach(function (k) { o[k] = o[k].map(swap); }); });
+    }
+    queue.concat(problems.map(function (p) { return p.op; })).forEach(function (op) { if (op && op.type === 'score') { if (isMatch) op.match = swap(op.match); else op.shooter = swap(op.shooter); } });
+  });
+  if (matchId) store('match', matchId);
+  store('rosters', rosters); store('who', who); store('queue', queue); store('problems', problems);
+}
+
+/* Changes to the setup go straight to the sheet and are never queued, so nobody renames or
+   deletes something from an old copy. again(text) shows the form with what went wrong,
+   show() is what comes next, unless the dialog was closed meanwhile. */
+function saveEdit(edit, again, show, always) {
+  if (view || !mine()) return;
+  var wait = 'Some scores on this device are still waiting to be saved. Try again when it says "All saved".';
+  if (queue.length) return again(wait);
+  open(top('Saving') + '<p role="status">Saving to the sheet.</p>');
+  // If another dialog is open by the time there is an answer, bad news waits until that one is closed.
+  var tell = function (text, changed) {
+    if (!mine()) return;
+    if (!dlg.open || opened === at) again(text, changed);
+    else dlg.addEventListener('close', function () { tell(text, changed); }, { once: true });
+  };
+  var tries = 0, at = opened, go = function () {
+    if (!mine()) return;
+    if (sending && tries++ < 150) return setTimeout(go, 200);
+    if (sending || !key) return tell('The sheet is busy. Try again in a moment.');
+    if (queue.length) return tell(wait);
+    sending = true; clearTimeout(timer);
+    call({ key: key, edit: edit }).then(function (r) {
+      sending = false;
+      if (!mine()) return;
+      if (r && r.error === 'passcode') { trouble = ''; gateError = r.message; key = ''; store('key', ''); dlg.close(); return render(); }
+      var fresh = tidy(r && r.state);
+      timer = setTimeout(sync, queue.length || !fresh ? 700 : 60000);
+      if (!fresh) return tell(r && r.message || 'The sheet sent an answer this page can\'t read.');
+      follow(fresh); server = fresh; store('state', server); trouble = ''; fault = ''; retry = 0;
+      if (r.done) { if (always) always(); if (dlg.open && opened === at) show(); } else tell(r.problem || 'The script in the sheet needs updating before this page can change that.', /^It was changed/.test(r.problem));
+      render();
+    }).catch(function () {
+      sending = false; timer = setTimeout(sync, 700);
+      tell('No answer from the sheet, so this may or may not have been saved. Check the signal and try again. Trying twice does no harm.');
+    });
+  };
+  go();
 }
 function sameCell(a, b) {
   return a.type === 'score' && b.type === 'score' && low(a.match) === low(b.match) && low(a.shooter) === low(b.shooter) && a.stage === b.stage;
@@ -319,7 +395,7 @@ function describe(op) {
 function data() {
   var d = JSON.parse(JSON.stringify(server));
   queue.forEach(function (op) {
-    if (op.type === 'match') { if (!d.matches.some(function (x) { return low(x.id) === low(op.id); })) d.matches.push({ id: op.id, date: op.date, course: op.course, location: op.location }); }
+    if (op.type === 'match') { if (!d.matches.some(function (x) { return low(x.id) === low(op.id); })) d.matches.push({ id: op.id, date: op.date, course: op.course, location: op.location, notes: '' }); }
     else if (op.type === 'shooter') { if (!d.shooters.some(function (x) { return low(x.name) === low(op.name); })) d.shooters.push({ name: op.name, nickname: op.nickname || '', active: true }); }
     else {
       // The sheet may spell a name with different capitals than this device did.
@@ -362,7 +438,8 @@ function squad(d, match) {
   // Remember who was listed before the first score, or the rest would vanish once it goes in.
   if (!rosters[k] && !scored.length) picked = shown[k] = d.shooters.filter(function (s) { return s.active; }).map(function (s) { return s.name; });
   if (!picked) picked = [];
-  var names = d.shooters.map(function (s) { return s.name; }).filter(function (n) { return picked.indexOf(n) >= 0 || scored.indexOf(n) >= 0; });
+  picked = picked.map(low);
+  var names = d.shooters.map(function (s) { return s.name; }).filter(function (n) { return picked.indexOf(low(n)) >= 0 || scored.indexOf(n) >= 0; });
   scored.forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
   return names;
 }
@@ -381,6 +458,17 @@ function season(d) {
     return { name: s.name, matches: hits.length, hits: sum, possible: possible, best: hits.length ? hits[hits.length - 1] : 0, total: sum - hits.slice(0, drop).reduce(add, 0) };
   });
   return list.sort(function (a, b) { return b.total - a.total || b.hits - a.hits; });
+}
+
+/* Same sums as the Stage Stats tab: every score on each stage of each course. */
+function stageStats(d) {
+  var course = {}; d.matches.forEach(function (m) { course[m.id] = m.course; });
+  var avg = function (l) { return l.length ? l.reduce(function (a, r) { return a + r.h; }, 0) / l.length : null; };
+  return d.stages.slice().sort(function (a, b) { return a.course === b.course ? a.number - b.number : 0; }).map(function (s) {
+    var all = d.scores.filter(function (r) { return course[r.match] === s.course && r.hits[s.number - 1] !== null; }).map(function (r) { return { name: r.shooter, h: r.hits[s.number - 1] }; });
+    var best = Math.max.apply(null, all.map(function (r) { return r.h; })), mine = avg(all.filter(function (r) { return r.name === who; }));
+    return { stage: s, times: all.length, avg: avg(all), best: best, by: all.filter(function (r) { return r.h === best; }).map(function (r) { return r.name; }).filter(function (n, i, l) { return l.indexOf(n) === i; }), mine: mine, diff: mine === null ? null : mine - avg(all) };
+  }).filter(function (s) { return s.times; });
 }
 
 /* ------------------------------------------------------------------- drawing */
@@ -432,8 +520,8 @@ function render() {
     '<div class="top"><button class="match" data-do="matches" data-k="matches">' +
       (match ? '<b>' + esc(match.id) + '</b><span><u>Change</u> ' + esc(day(match.date)) + ', ' + esc(match.course) + '</span>' : view ? '<b>No results yet</b>' : (matchId ? '<b>' + esc(matchId) + '</b><span><u>Pick a match</u></span>' : '<b>No matches yet</b><span><u>Add a match</u></span>')) +
     '</button><button id="sync" class="sync" data-do="sync" data-k="sync" aria-live="polite"></button></div>' +
-    '<main>' + (tab === 'season' ? drawSeason(d) : !match ? drawEmpty() : tab === 'match' ? drawMatch(d, match) : drawScore(d, match)) + '</main>' +
-    '<nav class="tabs">' + [['score', 'Score'], ['match', 'Results'], ['season', 'Season']].slice(view ? 1 : 0).map(function (n) {
+    '<main>' + (tab === 'season' ? drawSeason(d) : tab === 'stages' ? drawStages(d) : !match ? drawEmpty() : tab === 'match' ? drawMatch(d, match) : drawScore(d, match)) + '</main>' +
+    '<nav class="tabs">' + [['score', 'Score'], ['match', 'Results'], ['season', 'Season'], ['stages', 'Stages']].slice(view ? 1 : 0).map(function (n) {
       return '<button data-do="tab" data-v="' + n[0] + '" data-k="tab' + n[0] + '"' + (tab === n[0] ? ' aria-current="page"' : '') + '>' + n[1] + '</button>';
     }).join('') + '</nav>';
   // Leave the screen alone if nothing changed, so a save finishing can't swallow a tap.
@@ -501,7 +589,7 @@ function isAt(c) { return c.name === pos.shooter && c.stage.number === pos.stage
 
 function drawScore(d, match) {
   var L = layout(d, match);
-  if (!L.stage) return '<div class="page">' + drawProblems() + '<h1>No stages for ' + esc(match.course) + '</h1><p class="sub">Add them on the Stages tab of the sheet.</p></div>';
+  if (!L.stage) return '<div class="page">' + drawProblems() + '<h1>' + esc(match.id) + ' needs a course</h1><p class="sub">Pick one that is on the course list, so the stages show up here.</p><button class="big" data-do="editmatch" data-v="' + esc(match.id) + '">Edit this match</button></div>';
   if (!L.names.length) return '<div class="page">' + drawProblems() + '<h1>Nobody is shooting yet</h1><button class="big" data-do="squad">Choose who\'s shooting</button></div>';
   var byStage = order === 'stage';
   var strip = (byStage ? L.stages : L.names).map(function (it) {
@@ -551,9 +639,9 @@ function drawMatch(d, match) {
   var stages = stagesOf(d, match.course);
   var rows = d.scores.filter(function (r) { return r.match === match.id; }).map(function (r) { var t = tally(d, r); return { name: r.shooter, r: r, hits: t.hits, possible: t.possible }; })
     .sort(function (a, b) { return b.hits - a.hits; });
-  if (!rows.length) return '<div class="page">' + drawProblems() + '<h1>Results</h1><p class="sub">No scores in ' + esc(match.id) + ' yet.</p><button class="big" data-do="tab" data-v="score">Start scoring</button>' + LINK_BUTTON + '</div>';
+  if (!rows.length) return '<div class="page">' + drawProblems() + '<h1>Results</h1><p class="sub">No scores in ' + esc(match.id) + ' yet.</p><button class="big" data-do="tab" data-v="score">Start scoring</button>' + (view ? '' : LINK_BUTTON + '<button class="link" data-do="editmatch" data-v="' + esc(match.id) + '" data-k="editmatch">Edit this match</button>') + '</div>';
   var used = stages.filter(function (s) { return rows.some(function (r) { return r.r.hits[s.number - 1] !== null; }); });
-  return '<div class="page">' + drawProblems() + '<h1>Results</h1><p class="sub">' + esc([match.id, match.location].filter(Boolean).join(', ')) + '</p><button class="link" data-do="share" data-k="share">' + shareLabel + '</button>' + (view ? back() : LINK_BUTTON) + '<div class="wrap"><table><thead><tr><th>Rank</th><th class="name">Shooter</th><th>Impacts</th><th>Possible</th><th>Impact %</th></tr></thead><tbody>' +
+  return '<div class="page">' + drawProblems() + '<h1>Results</h1><p class="sub">' + esc([match.id, match.location].filter(Boolean).join(', ')) + '</p><button class="link" data-do="share" data-k="share">' + shareLabel + '</button>' + (view ? back() : LINK_BUTTON + '<button class="link" data-do="editmatch" data-v="' + esc(match.id) + '" data-k="editmatch">Edit this match</button>' + (match.notes ? '<p class="sub">' + esc(match.notes) + '</p>' : '')) + '<div class="wrap"><table><thead><tr><th>Rank</th><th class="name">Shooter</th><th>Impacts</th><th>Possible</th><th>Impact %</th></tr></thead><tbody>' +
     rows.map(function (r, i) { return '<tr><td>' + (i + 1) + '</td><td class="name">' + esc(r.name) + '</td><td class="key">' + r.hits + '</td><td>' + r.possible + '</td><td>' + pct(r.hits, r.possible) + '</td></tr>'; }).join('') +
     '</tbody></table></div><h2>Stage by stage</h2><div class="wrap"><table><thead><tr><th class="name">Shooter</th>' + used.map(function (s) { return '<th title="' + esc(s.name) + '">' + s.number + '</th>'; }).join('') + '</tr></thead><tbody>' +
     rows.map(function (r) { return '<tr><td class="name">' + esc(r.name) + '</td>' + used.map(function (s) { var h = r.r.hits[s.number - 1]; return '<td class="' + shade(h, s.possible) + '">' + (h === null ? '' : h) + '</td>'; }).join('') + '</tr>'; }).join('') +
@@ -561,17 +649,41 @@ function drawMatch(d, match) {
 }
 
 function drawSeason(d) {
-  var list = season(d), strays = [];
-  if (!view) d.scores.forEach(function (r) { if (!d.shooters.some(function (s) { return s.name === r.shooter; }) && strays.indexOf(r.shooter) < 0) strays.push(r.shooter); });
-  return '<div class="page">' + drawProblems() + '<h1>Season</h1><p class="sub">' + (d.dropLowest ? 'Each shooter\'s lowest ' + plural(d.dropLowest, 'match') + ' dropped from the total' : 'Every match counts') + '</p>' + back() +
+  var list = season(d), strays = [], lost = [];
+  if (!view) d.scores.forEach(function (r) {
+    if (!d.shooters.some(function (s) { return s.name === r.shooter; }) && strays.indexOf(r.shooter) < 0) strays.push(r.shooter);
+    if (!d.matches.some(function (m) { return m.id === r.match; }) && lost.indexOf(r.match) < 0) lost.push(r.match); });
+  return '<div class="page">' + drawProblems() + '<h1>Season</h1><p class="sub">' + (d.dropLowest ? 'Each shooter\'s lowest ' + plural(d.dropLowest, 'match') + ' dropped from the total' : 'Every match counts') + '</p>' + back() + (view ? '' : '<div class="tools"><button class="link" data-do="shooters" data-k="shooters">Edit shooters</button><button class="link" data-do="droplowest" data-k="droplowest">Drop lowest matches</button></div>') +
+    lost.map(function (n) { return '<div class="note"><p><b>' + esc(n) + '</b> has scores but isn\'t on the match list, so its possible impacts are missing and the percentages here are too high.</p><button class="link" data-do="addlost" data-v="' + esc(n) + '">Set up ' + esc(n) + '</button>' + (d.matches.length ? ' &nbsp; <button class="link" data-do="movematch" data-v="' + esc(n) + '">Move the scores to another match</button>' : '') + '</div>'; }).join('') +
     '<div class="wrap"><table><thead><tr><th>Rank</th><th class="name">Shooter</th><th>Total</th><th>Impact %</th><th>Matches</th><th>Best</th><th>Average</th></tr></thead><tbody>' +
     list.map(function (s, i) { return '<tr><td>' + (i + 1) + '</td><td class="name">' + esc(s.name) + '</td><td class="key">' + s.total + '</td><td>' + pct(s.hits, s.possible) + '</td><td>' + s.matches + '</td><td>' + s.best + '</td><td>' + (s.matches ? (s.hits / s.matches).toFixed(1) : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
-    strays.map(function (n) { return '<div class="note"><p><b>' + esc(n) + '</b> has scores but isn\'t on the shooter list, so they aren\'t counted here.</p><button class="link" data-do="addstray" data-v="' + esc(n) + '">Add ' + esc(n) + '</button></div>'; }).join('') + '</div>';
+    strays.map(function (n) { return !n.trim() ? '<div class="note"><p>Some scores have no shooter name, so they aren\'t counted here. Fill it in on the Scores tab of the sheet.</p></div>' : '<div class="note"><p><b>' + esc(n) + '</b> has scores but isn\'t on the shooter list, so they aren\'t counted here.</p><button class="link" data-do="addstray" data-v="' + esc(n) + '">Add ' + esc(n) + '</button>' + (d.shooters.length ? ' &nbsp; <button class="link" data-do="moveshooter" data-v="' + esc(n) + '">It\'s somebody on the list</button>' : '') + '</div>'; }).join('') + '</div>';
 }
 
+function drawStages(d) {
+  var names = []; d.scores.forEach(function (r) { if (r.shooter.trim() && names.indexOf(r.shooter) < 0) names.push(r.shooter); });
+  names.sort(function (a, b) { return low(a) < low(b) ? -1 : 1; });
+  var one = names.indexOf(who) >= 0, all = stageStats(d), courses = [], line = '';
+  all.forEach(function (s) { if (courses.indexOf(s.stage.course) < 0) courses.push(s.stage.course); });
+  if (one) {
+    var shot = all.filter(function (s) { return s.diff !== null; }).sort(function (a, b) { return b.diff - a.diff; }), last = shot[shot.length - 1];
+    if (shot.length > 1) line = '<p class="sub">Best stage against the average: <b>' + esc(stageName(shot[0].stage)) + '</b> (' + signed(shot[0].diff) + '). Worst: <b>' + esc(stageName(last.stage)) + '</b> (' + signed(last.diff) + ').</p>';
+  }
+  return '<div class="page">' + drawProblems() + '<h1>Stages</h1><p class="sub">Every match this season</p>' + back() + (view ? '' : '<div class="tools"><button class="link" data-do="courses" data-k="courses">Edit courses and stages</button></div>') +
+    (!all.length ? '<p>Stage averages show up here once there are scores.</p>' : '<label class="field">Shooter<select data-who data-k="who"><option value="">Everyone</option>' + names.map(function (n) { return '<option value="' + esc(n) + '"' + (one && n === who ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select></label>' + line) +
+    courses.map(function (c) {
+      return '<h2>' + esc(c) + '</h2><div class="wrap"><table><thead><tr><th class="name">Stage</th>' + (one ? '<th>' + esc(who) + '</th><th>vs average</th>' : '') + '<th>' + (one ? 'All' : 'Average') + '</th><th>Possible</th><th>Best</th><th style="text-align:left">Shot by</th><th>Times shot</th></tr></thead><tbody>' +
+        all.filter(function (s) { return s.stage.course === c; }).map(function (s) {
+          return '<tr><td class="name">' + esc(stageName(s.stage)) + '</td>' + (one ? '<td class="key">' + (s.mine === null ? '' : s.mine.toFixed(1)) + '</td><td class="' + (s.diff === null ? '' : s.diff >= .05 ? 'clean' : s.diff <= -.05 ? 'zero' : '') + '">' + (s.diff === null ? '' : signed(s.diff)) + '</td>' : '') +
+            '<td' + (one ? '' : ' class="key"') + '>' + s.avg.toFixed(1) + '</td><td>' + s.stage.possible + '</td><td>' + s.best + '</td><td class="by">' + esc(s.by.join(', ')) + '</td><td>' + s.times + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }).join('') + '</div>';
+}
+function signed(n) { var s = n.toFixed(1); return s === '-0.0' || s === '0.0' ? 'even' : n > 0 ? '+' + s : s; }
+
 /* ------------------------------------------------------------------- dialogs */
-var opened = 0;
-function open(html) { opened++; dlg.innerHTML = '<div class="box">' + html + '</div>'; if (!dlg.open) dlg.showModal(); }
+var opened = 0, openedAt = 0;
+function open(html) { opened++; openedAt = Date.now(); dlg.innerHTML = '<div class="box">' + html + '</div>'; if (!dlg.open) dlg.showModal(); }
 function top(title) { return '<header><h2>' + title + '</h2><button class="link" data-do="close">Close</button></header>'; }
 /* The link for everybody else: results only, no passcode. */
 var viewUrl = '';
@@ -590,17 +702,86 @@ function getLink(which) {
   }).catch(function () { show(which === 'new' ? 'No answer from the sheet, so the link may or may not have changed. Close this and open it again when you have signal.' : 'No connection to the sheet. Try again when you have signal.'); });
 }
 function matchDialog(error) {
-  var d = data(), now = currentMatch(d), courses = [], t = new Date();
-  d.stages.forEach(function (s) { if (courses.indexOf(s.course) < 0) courses.push(s.course); });
+  var d = data(), now = currentMatch(d), courses = coursesOf(d), t = new Date();
   var f = draftMatch || { id: '', date: t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2), course: now ? now.course : courses[0], location: now ? now.location : '' };
   var list = d.matches.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (x) {
-    return '<li><button class="pick" data-do="match" data-v="' + esc(x.id) + '" aria-pressed="' + (now && now.id === x.id) + '"><b>' + esc(x.id) + '</b><span>' + esc(day(x.date)) + ', ' + esc(x.course) + '</span></button></li>';
+    return '<li class="duo"><button class="pick" data-do="match" data-v="' + esc(x.id) + '" aria-pressed="' + (now && now.id === x.id) + '"><b>' + esc(x.id) + '</b><span>' + esc(day(x.date)) + ', ' + esc(x.course) + '</span></button>' + (view ? '' : '<button class="link" data-do="editmatch" data-v="' + esc(x.id) + '" aria-label="Edit ' + esc(x.id) + '">Edit</button>') + '</li>';
   }).join('');
-  open(top('Matches') + '<ul class="rows">' + list + '</ul>' + (view ? '' : '<h3>Add a match</h3><form data-form="match"><label class="field">Match name<input name="id" maxlength="60" required value="' + esc(f.id) + '"></label>' +
-    '<label class="field">Date<input name="date" type="date" required value="' + esc(f.date) + '"></label><label class="field">Course<select name="course">' +
-    courses.map(function (c) { return '<option' + (c === f.course ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
-    '<label class="field">Location<input name="location" maxlength="60" value="' + esc(f.location) + '"></label><p class="error" role="alert">' + esc(error || '') + '</p><button class="big">Add match</button></form>'));
+  open(top('Matches') + '<ul class="rows">' + list + '</ul>' + (view ? '' : '<h3>Add a match</h3>' + matchForm('match', f, courses, error, 'Add match')));
 }
+function matchForm(kind, f, courses, error, button) {
+  return '<form data-form="' + kind + '"><label class="field">Match name<input name="id" maxlength="60" required value="' + esc(f.id) + '"></label>' +
+    '<label class="field">Date<input name="date" type="date" required value="' + esc(f.date) + '"></label><label class="field">Course<select name="course" required>' +
+    (courses.indexOf(f.course) < 0 ? '<option value="">Pick a course</option>' : '') + courses.map(function (c) { return '<option value="' + esc(c) + '"' + (c === f.course ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
+    '<label class="field">Location<input name="location" maxlength="60" value="' + esc(f.location) + '"></label>' + (kind === 'editmatch' ? '<label class="field">Notes<textarea name="notes" rows="2" maxlength="500">' + esc(f.notes) + '</textarea></label>' : '') +
+    '<p class="error" role="alert">' + esc(error || '') + '</p><button class="big">' + button + '</button></form>';
+}
+function coursesOf(d) { return d.stages.map(function (s) { return s.course; }).filter(function (c, i, all) { return all.indexOf(c) === i; }); }
+
+/* What is being edited: the values as the sheet had them (was) and as typed so far (now). */
+var editing = null;
+function copy(o) { return JSON.parse(JSON.stringify(o)); }
+function begin(kind, item) { editing = item ? { kind: kind, was: copy(item), now: copy(item) } : null; }
+/* Show the form again after a problem. If the sheet changed meanwhile, start from what it has now. */
+function retryForm(find, draw) {
+  var mine = editing;
+  return function (text, changed) { editing = mine; if (changed) begin(mine.kind, find()); if (editing) draw(text); else { open(top('Not saved') + '<p>' + esc(text) + '</p>'); } };
+}
+function editMatchDialog(error) {
+  var d = data(), n = d.scores.filter(function (r) { return r.match === editing.was.id; }).length;
+  open(top('Edit match') + matchForm('editmatch', editing.now, coursesOf(d), error, 'Save changes') + (n && !error ? '<p>If you rename it, its scores come along.</p>' : '') + '<button class="link" data-do="askdropmatch">Delete this match</button>');
+}
+function scoreCount(d, match) { return d.scores.filter(function (r) { return low(r.match) === low(match); }).reduce(function (n, r) { return n + r.hits.filter(function (h) { return h !== null; }).length; }, 0); }
+function askDropMatch(error) {
+  var id = editing.was.id, n = scoreCount(data(), id); editing.scores = n;
+  open(top('Delete ' + esc(id) + '?') + '<p>' + (n ? 'This deletes the match and its ' + plural(n, 'score') + ' from the sheet, for everyone.' : 'This deletes the match from the sheet, for everyone. It has no scores.') + ' It can\'t be undone here. The sheet\'s owner can get it back from File, Version history in Google Sheets.</p>' +
+    '<p class="error" role="alert">' + esc(error || '') + '</p><button class="big danger" data-do="dropmatch">' + (n ? 'Delete it and ' + plural(n, 'score') : 'Delete it') + '</button><button class="link" data-do="close">Keep it</button>');
+}
+function shootersDialog(error, note) {
+  var d = data();
+  open(top('Shooters') + (note ? '<p role="status">' + esc(note) + '</p>' : '') + '<ul class="rows">' + d.shooters.map(function (s) {
+    return '<li><button class="pick" data-do="editshooter" data-v="' + esc(s.name) + '"><b>' + esc(s.name) + '</b><span>' + esc([s.nickname, s.active ? '' : 'Not in the season standings'].filter(Boolean).join(', ') || 'Edit') + '</span></button></li>';
+  }).join('') + '</ul><h3>Add someone new</h3><form data-form="newshooter"><label class="field">Name<input name="name" maxlength="40" required></label><p class="error" role="alert">' + esc(error || '') + '</p><button class="big">Add shooter</button></form>');
+}
+function shooterDialog(error) {
+  var f = editing.now, has = data().scores.some(function (r) { return low(r.shooter) === low(editing.was.name); });
+  open(top('Edit shooter') + '<form data-form="editshooter"><label class="field">Name<input name="name" maxlength="40" required value="' + esc(f.name) + '"></label><label class="field">Nickname<input name="nickname" maxlength="40" value="' + esc(f.nickname) + '"></label>' +
+    '<label class="check"><input type="checkbox" name="active"' + (f.active ? ' checked' : '') + '>In the season standings</label><p class="error" role="alert">' + esc(error || '') + '</p><button class="big">Save changes</button></form>' +
+    (has ? '<p>If you change the name, their scores come along.</p>' : '<button class="link" data-do="askdropshooter">Remove from the list</button>') + '<button class="link" data-do="shooters">Back to shooters</button>');
+}
+function coursesDialog(note) {
+  var d = data();
+  open(top('Courses') + (note ? '<p role="status">' + esc(note) + '</p>' : '') + '<ul class="rows">' + coursesOf(d).map(function (c) {
+    return '<li><button class="pick" data-do="editcourse" data-v="' + esc(c) + '"><b>' + esc(c) + '</b><span>' + plural(stagesOf(d, c).length, 'stage') + '</span></button></li>';
+  }).join('') + '</ul><button class="big" data-do="newcourse">Add a course</button>');
+}
+function courseItem(d, c) { var s = stagesOf(d, c); return s.length ? { course: c, stages: s.map(function (x) { return { number: x.number, name: x.name, possible: x.possible }; }) } : null; }
+function courseDialog(error) {
+  var f = editing.now, old = editing.was.course, y = dlg.scrollTop, used = old && data().matches.some(function (m) { return low(m.course) === low(old); });
+  open(top(old ? 'Edit course' : 'Add a course') + '<form data-form="course"><label class="field">Course name<input name="course" maxlength="60" required value="' + esc(f.course) + '"></label>' +
+    '<div class="stage"><span></span><small>Stage name</small><small>Possible</small></div>' + f.stages.map(function (s) {
+      return '<div class="stage"><b>' + s.number + '</b><input name="n' + s.number + '" maxlength="60" required aria-label="Name of stage ' + s.number + '" value="' + esc(s.name) + '"><input name="p' + s.number + '" type="number" inputmode="numeric" min="1" max="50" step="1" required aria-label="Possible on stage ' + s.number + '" value="' + esc(s.possible) + '"></div>';
+    }).join('') + '<div class="tools">' + (f.stages.length < 12 ? '<button type="button" class="link" data-do="addstage">Add a stage</button>' : '') + (f.stages.length > 1 ? '<button type="button" class="link" data-do="lessstage">Remove the last stage</button>' : '') + '</div>' +
+    '<p class="error" role="alert">' + esc(error || '') + '</p><button class="big">' + (old ? 'Save changes' : 'Add course') + '</button></form>' +
+    (old && !used ? '<button class="link" data-do="askdropcourse">Delete this course</button>' : '') + '<button class="link" data-do="courses">Back to courses</button>');
+  dlg.scrollTop = error ? dlg.scrollHeight : y;
+}
+/* Keep what has been typed when the course form is drawn again. */
+function readCourse() {
+  var f = dlg.querySelector('[data-form=course]'); if (!f || !editing) return;
+  editing.now.course = f.elements.course.value.replace(/\s+/g, ' ').trim();
+  editing.now.stages.forEach(function (s) { s.name = f.elements['n' + s.number].value.replace(/\s+/g, ' ').trim(); var p = f.elements['p' + s.number].value; s.possible = p === '' ? '' : Number(p); });
+}
+function dropDialog(error) {
+  var now = data().dropLowest, opts = ''; for (var i = 0; i <= Math.max(10, now); i++) opts += '<option value="' + i + '"' + (i === now ? ' selected' : '') + '>' + (i ? 'Drop the lowest ' + i : 'Count every match') + '</option>';
+  open(top('Season total') + '<p>Leave out each shooter\'s worst matches. At least one always counts.</p><form data-form="droplowest"><label class="field">Matches to drop<select name="value">' + opts + '</select></label><p class="error" role="alert">' + esc(error || '') + '</p><button class="big">Save</button></form>');
+}
+function moveDialog(error) {
+  var d = data(), m = editing.kind === 'match', list = m ? d.matches.map(function (x) { return x.id; }) : d.shooters.map(function (x) { return x.name; }), n = d.scores.filter(function (r) { return (m ? r.match : r.shooter) === editing.from; }).length;
+  open(top('Move scores') + '<p>' + (m ? 'All the scores in ' + esc(editing.from) + ' (' + plural(n, 'shooter') + ')' : 'All of ' + esc(editing.from) + '\'s scores (' + plural(n, 'match') + ')') + ' will move to the name you pick.</p><form data-form="move"><label class="field">' + (m ? 'Match' : 'Shooter') + '<select name="to" required><option value="">Pick one</option>' +
+    list.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('') + '</select></label><p class="error" role="alert">' + esc(error || '') + '</p><button class="big">Move the scores</button></form>');
+}
+function sure() { return Date.now() - openedAt > 500; } // a double tap must not get past a question
 function noMatch() { dlg.close(); render(); }
 function squadDialog(error) {
   var d = data(), match = currentMatch(d); if (!match) return noMatch();
@@ -714,6 +895,45 @@ var actions = {
     tapped(v); record(Number(v));
   },
   clear: function () { record(null); },
+  editmatch: function (v) { begin('match', named(data().matches, 'id', v)); if (editing) editMatchDialog(); },
+  askdropmatch: function () { askDropMatch(); },
+  dropmatch: function () {
+    if (!sure()) return;
+    var id = editing.was.id, find = function () { return named(data().matches, 'id', id); }, ask = retryForm(find, askDropMatch), look = retryForm(find, editMatchDialog);
+    saveEdit({ type: 'drop', kind: 'match', name: id, scores: editing.scores, was: editing.was }, function (text, changed) { (changed ? look : ask)(text, changed); }, function () { dlg.close(); }, function () {
+      delete rosters['match ' + low(id)]; delete shown['match ' + low(id)]; store('rosters', rosters);
+      if (low(matchId) === low(id)) { matchId = ''; store('match', ''); pos = { stage: 0, shooter: '' }; selected = false; firstBlank(); }
+    });
+  },
+  shooters: function () { shootersDialog(); },
+  editshooter: function (v) { begin('shooter', named(data().shooters, 'name', v)); if (editing) shooterDialog(); },
+  askdropshooter: function () { open(top('Remove ' + esc(editing.was.name) + '?') + '<p>They have no scores. You can add them again later.</p><button class="big danger" data-do="dropshooter">Remove them</button><button class="link" data-do="shooters">Keep them</button>'); },
+  dropshooter: function () {
+    if (!sure()) return;
+    var name = editing.was.name;
+    saveEdit({ type: 'drop', kind: 'shooter', name: name }, function (text) { shootersDialog(text); }, function () { shootersDialog('', name + ' is off the list.'); });
+  },
+  courses: function () { coursesDialog(); },
+  editcourse: function (v) { begin('course', courseItem(data(), v)); if (editing) { dlg.scrollTop = 0; courseDialog(); } },
+  newcourse: function () {
+    var list = []; for (var i = 1; i <= 10; i++) list.push({ number: i, name: 'Stage ' + i, possible: 10 });
+    editing = { kind: 'course', was: { course: '', stages: [] }, now: { course: '', stages: list } }; dlg.scrollTop = 0; courseDialog();
+  },
+  addstage: function () { readCourse(); var l = editing.now.stages, n = l.length ? l[l.length - 1].number + 1 : 1; if (n > 12) return courseDialog('Stage 12 is the last one there is room for.'); l.push({ number: n, name: 'Stage ' + n, possible: 10 }); courseDialog(); },
+  lessstage: function () { readCourse(); editing.now.stages.pop(); courseDialog(); },
+  askdropcourse: function () { open(top('Delete ' + esc(editing.was.course) + '?') + '<p>No match uses it. Its stages will be deleted from the sheet.</p><button class="big danger" data-do="dropcourse">Delete it</button><button class="link" data-do="courses">Keep it</button>'); },
+  dropcourse: function () {
+    if (!sure()) return;
+    var c = editing.was;
+    saveEdit({ type: 'course', course: c.course, to: c.course, stages: [], was: c.stages }, function (text) { coursesDialog(text); }, function () { coursesDialog(c.course + ' is deleted.'); });
+  },
+  droplowest: function () { dropDialog(); },
+  addlost: function (v) {
+    var d = data(), t = new Date(), newest = d.matches[d.matches.length - 1];
+    open(top('Set up ' + esc(v)) + '<p>The scores that are already there will count as soon as it has a course.</p>' + matchForm('match', { id: v, date: t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2), course: '', location: newest ? newest.location : '' }, coursesOf(d), '', 'Add match'));
+  },
+  movematch: function (v) { editing = { kind: 'match', from: v }; moveDialog(); },
+  moveshooter: function (v) { editing = { kind: 'shooter', from: v }; moveDialog(); },
   addstray: function (v) { change({ type: 'shooter', name: v, nickname: '' }); render(); },
   here: function (v, el) {
     var d = data(), match = currentMatch(d); if (!match) return noMatch();
@@ -741,6 +961,7 @@ document.addEventListener('submit', function (e) {
   } else if (f.dataset.form === 'match') {
     draftMatch = { id: v('id'), date: v('date'), course: f.elements.course.value, location: v('location') };
     d = data();
+    if (!draftMatch.course) return matchDialog('Pick a course.');
     if (!draftMatch.id) return matchDialog('Give the match a name.');
     if (unsafe(draftMatch.id) || unsafe(draftMatch.location)) return matchDialog(UNSAFE_NAME);
     if (d.matches.some(function (x) { return low(x.id) === low(draftMatch.id); })) return matchDialog('There is already a match called ' + draftMatch.id + '.');
@@ -754,7 +975,34 @@ document.addEventListener('submit', function (e) {
     var match = currentMatch(d); if (!match) return noMatch();
     rosters[rosterKey(match)] = squad(d, match).concat(name); store('rosters', rosters);
     change({ type: 'shooter', name: name, nickname: '' }); render(); squadDialog();
+  } else if (f.dataset.form === 'newshooter') {
+    var who2 = v('name'); d = data();
+    if (!who2) return shootersDialog('Type a name first.');
+    if (unsafe(who2)) return shootersDialog(UNSAFE_NAME);
+    if (d.shooters.some(function (s) { return low(s.name) === low(who2); })) return shootersDialog(who2 + ' is already on the list.');
+    change({ type: 'shooter', name: who2, nickname: '' }); render(); shootersDialog('', who2 + ' is on the list.');
+  } else if (f.dataset.form === 'editmatch') {
+    var m = editing, id = m.was.id;
+    m.now = { id: v('id'), date: v('date'), course: f.elements.course.value, location: v('location'), notes: v('notes') };
+    saveEdit({ type: 'match', id: id, to: m.now, was: m.was }, retryForm(function () { return named(data().matches, 'id', id); }, editMatchDialog), function () { dlg.close(); });
+  } else if (f.dataset.form === 'editshooter') {
+    var s = editing, name1 = s.was.name;
+    s.now = { name: v('name'), nickname: v('nickname'), active: f.elements.active.checked };
+    saveEdit({ type: 'shooter', name: name1, to: s.now, was: s.was }, retryForm(function () { return named(data().shooters, 'name', name1); }, shooterDialog), function () { shootersDialog('', 'Saved ' + s.now.name + '.'); });
+  } else if (f.dataset.form === 'course') {
+    readCourse(); var c = editing;
+    if (!c.now.course) return courseDialog('Give the course a name.');
+    saveEdit({ type: 'course', course: c.was.course, to: c.now.course, stages: c.now.stages, was: c.was.stages }, retryForm(function () { return courseItem(data(), c.was.course); }, courseDialog), function () { coursesDialog('Saved ' + c.now.course + '.'); });
+  } else if (f.dataset.form === 'droplowest') {
+    saveEdit({ type: 'dropLowest', value: Number(f.elements.value.value), was: data().dropLowest }, function (text) { dropDialog(text); }, function () { dlg.close(); });
+  } else if (f.dataset.form === 'move') {
+    var mv = editing;
+    saveEdit({ type: 'assign', kind: mv.kind, from: mv.from, to: f.elements.to.value }, function (text) { editing = mv; moveDialog(text); }, function () { dlg.close(); });
   }
+});
+
+document.addEventListener('change', function (e) {
+  if (e.target.matches('[data-who]')) { who = e.target.value; store('who', who); render(); }
 });
 
 /* Same rule as the sheet script: nothing Sheets would run as a formula or read as a wildcard. */
