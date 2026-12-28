@@ -17,13 +17,29 @@ This repo holds no names, scores, passcodes or sheet links. Keep it that way: it
 3. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone. Approve the permission
    (this one spreadsheet only).
 4. The deployment link looks like `https://script.google.com/macros/s/<ID>/exec`. The setup link to
-   send to a scorer is `https://<user>.github.io/<repo>/#s=<ID>`. Keep both private.
+   send to a scorer is `https://<user>.github.io/<repo>/#s=<ID>`. Send the setup link only to scorers. The ID in it is
+   also part of every view-only link, so the passcode is what protects scoring.
+
+## View-only link
+
+On the Results screen, "Get a view-only link" makes a link anyone can open with no passcode. It shows
+results and season standings, up to a minute and a half behind, and the script refuses any change from it. It leaves out
+locations, nicknames and matches or courses nobody has shot yet. Anyone it is forwarded to can see the same.
+"Turn off this link and make a new one" ends the old link and leaves scorers signed in. Changing `PASSCODE` does not
+end it. The code is `VIEW` in Script Properties; deleting that turns viewing off
+within a minute, until a scorer next asks for a link.
+
+Somebody with either link could be a nuisance: 20 wrong passcodes block new sign-ins for 10 minutes, and
+flooding the script could slow or stop saving for a while. Scores wait safely on the device, and saving picks up when it stops.
+A new deployment ends it for good.
+
+## Upkeep
 
 Updating: Deploy > Manage deployments > Edit > New version keeps the same links.
-Locking everyone out: change `PASSCODE` (this signs out every device; unsent scores
+Locking every scorer out: change `PASSCODE` (this signs out every device within a minute; unsent scores
 stay on it). Never go back to an old passcode, because old devices would work again.
 `SECRET` and `MISSES` in Script Properties are made by the script; leave them alone. Killing a leaked link: first get every device to "All saved",
-then archive the deployment and make a new one. Lost device: change `PASSCODE`.
+then archive the deployment and make a new one. Every scorer then needs the new setup link, and viewers a new view-only link. Lost device: change `PASSCODE`.
 
 ## Testing
 

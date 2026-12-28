@@ -3,7 +3,8 @@
  * Lives inside the match sheet (Extensions > Apps Script), deployed as a web app.
  *
  * SETUP: Project Settings > Script Properties > add PASSCODE (12 or more characters, such
- * as four random words). Until that is set nothing can be read or changed. Change it there any time to lock everyone out.
+ * as four random words). Until that is set nothing can be read or changed. Change it there any time to
+ * sign out every scorer. View-only links have their own code, VIEW.
  *
  * @OnlyCurrentDoc
  */
@@ -26,15 +27,24 @@ function doPost(e) {
 
 /**
  * The only way in. Nothing is read or changed without the passcode, or the device
- * key that a right passcode earns.
- * request = { pass: '...' } or { key: '...' }, plus batch: {...} to save changes.
+ * key that a right passcode earns. A view link can read results and nothing else.
+ * request = { pass: '...' } or { key: '...' }, plus batch: {...} to save changes,
+ *           or link: 'get' / 'new' for the view link's code.
+ * request = { viewer: '...' } from a view link.
  */
 function api(request) {
   request = request || {};
   seen_ = {};
+  // Stops here whatever else was sent, so a view link can never reach the code that saves.
+  // Viewers get a plain message, because Google's own errors can name the spreadsheet.
+  if (request.viewer !== undefined) {
+    try { return viewer_(request.viewer); }
+    catch (err) { return { error: 'failed', message: 'The results can\'t be read right now.' }; }
+  }
   var entry = checkEntry_(request);
   if (entry.error) return entry;
-  var out = request.batch ? saveBatch_(request.batch) : { state: getState_() };
+  var out = request.link ? { link: viewCode_(request.link === 'new') } :
+    request.batch ? saveBatch_(request.batch) : { state: getState_() };
   if (entry.key) out.key = entry.key;
   return out;
 }
@@ -42,44 +52,84 @@ function api(request) {
 /**
  * A device that has signed in sends its key, so strangers guessing passcodes can lock
  * the sign-in screen but never a device that is already scoring. The key is 256 bits, so
- * it cannot be guessed. It is made from the passcode, so a new passcode ends every key.
+ * it cannot be guessed. It is made from the passcode, so a new passcode ends every key within a minute.
  */
 function checkEntry_(request) {
-  var props = PropertiesService.getScriptProperties();
-  var real = String(props.getProperty('PASSCODE') || '').trim();
-  if (real.length < 12) return { error: 'setup', message: 'The sheet script needs a passcode of at least 12 characters first.' };
-
-  if (request.key) {
-    var secret = props.getProperty('SECRET');
-    if (secret && String(request.key) === deviceKey_(real, secret)) return {};
+  // Google allows so many looks at the settings a day. Strangers must not be able to use
+  // them up, so everything but a real try at the passcode goes by a note kept for a minute.
+  if (request.key || !request.pass) {
+    var good = noted_('scorerkey', keyNow_);
+    if (good === 'setup') return setup_();
+    if (!request.key) return { error: 'passcode', message: 'Enter the passcode.' };
+    if (typeof request.key === 'string' && request.key.length > 40 && request.key === good) return {};
     return { error: 'passcode', message: 'The passcode was changed. Enter the new one.' };
   }
-  if (!request.pass) return { error: 'passcode', message: 'Enter the passcode.' };
+
+  // The page always sends text. Anything else could fail below before it counted as a miss.
+  if (typeof request.pass !== 'string') return { error: 'passcode', message: 'That passcode is not right.' };
+  var cache = CacheService.getScriptCache();
+  if (cache.get('locked')) return locked_();
+  var store = PropertiesService.getScriptProperties(), props = store.getProperties();
+  if (passcode_(props).length < 12) return setup_();
   if (misses_(props).count >= 20) return locked_();
 
   // One guess at a time, so a flood of them cannot slip past the count.
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    var misses = misses_(props);
+    props = store.getProperties();
+    var real = passcode_(props), misses = misses_(props);
+    if (real.length < 12) return setup_();
     if (misses.count >= 20) return locked_();
-    if (String(request.pass) !== real) {
-      props.setProperty('MISSES', JSON.stringify({ count: misses.count + 1, until: Date.now() + 600000 }));
+    if (request.pass !== real) {
+      store.setProperty('MISSES', JSON.stringify({ count: misses.count + 1, until: Date.now() + 600000 }));
+      if (misses.count + 1 >= 20) note_('locked', 'yes', 600);
       return { error: 'passcode', message: 'That passcode is not right.' };
     }
-    var made = props.getProperty('SECRET');
+    var made = props.SECRET;
     if (!made) {
       made = Utilities.getUuid() + Utilities.getUuid();
-      props.setProperty('SECRET', made);
+      store.setProperty('SECRET', made);
     }
-    return { key: deviceKey_(real, made) };
+    var key = deviceKey_(real, made);
+    note_('scorerkey', key, 60);
+    return { key: key };
   } finally {
     lock.releaseLock();
   }
 }
 
+function passcode_(props) { return String(props.PASSCODE || '').trim(); }
+
+function setup_() {
+  return { error: 'setup', message: 'The sheet script needs a passcode of at least 12 characters first.' };
+}
+
+/** The key a signed-in device should have right now. */
+function keyNow_() {
+  var props = PropertiesService.getScriptProperties().getProperties(), real = passcode_(props);
+  return real.length < 12 ? 'setup' : props.SECRET ? deviceKey_(real, props.SECRET) : 'none';
+}
+
+/** Something from the settings, looked up at most a time or two a minute. */
+function noted_(name, look) {
+  var cache = CacheService.getScriptCache(), value = cache.get(name);
+  if (value) return value;
+  var first = look();
+  note_(name, first, 60);
+  // Look again. If it changed in the meantime, that note may be the old one, so drop it.
+  value = look();
+  if (value !== first) cache.remove(name);
+  return value;
+}
+
+/** If Google won't keep the note, everything still works, only with more looking up. */
+function note_(name, value, seconds) {
+  try { CacheService.getScriptCache().put(name, value, seconds); } catch (err) {}
+}
+
 function misses_(props) {
-  var m = JSON.parse(props.getProperty('MISSES') || '{}');
+  var m = JSON.parse(props.MISSES || '{}');
   return m.until > Date.now() ? m : { count: 0 };
 }
 
@@ -89,6 +139,59 @@ function locked_() {
 
 function deviceKey_(passcode, secret) {
   return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(passcode, secret));
+}
+
+/* ---------------------------------------------------------------- view link */
+
+/** The results for somebody with a view link. It reads the sheet at most about twice a minute, however many are watching. */
+function viewer_(code) {
+  var cache = CacheService.getScriptCache();
+  var real = noted_('viewcode', viewNow_);
+  if (typeof code !== 'string' || !/^[0-9a-f]{32}$/.test(code) || code !== real) {
+    return { error: 'viewer', message: 'This link doesn\'t work any more. Ask for the new one.' };
+  }
+  var saved = cache.get('results');
+  if (saved) return { state: JSON.parse(saved) };
+  var state = onlyResults_(getState_());
+  // Google refuses to hold very large answers. Then each viewer just reads the sheet.
+  note_('results', JSON.stringify(state), 30);
+  return { state: state };
+}
+
+function viewNow_() {
+  var props = PropertiesService.getScriptProperties().getProperties();
+  return passcode_(props).length >= 12 && props.VIEW || 'off';
+}
+
+/** Only what the results screens need. No nicknames, no locations, no matches or courses nobody has shot yet. */
+function onlyResults_(state) {
+  var scores = state.scores.filter(function (r) { return r.hits.some(function (h) { return h !== null; }); });
+  var matches = state.matches.filter(function (m) { return scores.some(function (r) { return r.match === m.id; }); });
+  return {
+    matches: matches.map(function (m) { return { id: m.id, date: m.date, course: m.course }; }),
+    shooters: state.shooters.filter(function (s) { return s.active; }).map(function (s) { return { name: s.name, active: true }; }),
+    stages: state.stages.filter(function (g) { return matches.some(function (m) { return m.course === g.course; }); }),
+    scores: scores,
+    dropLowest: state.dropLowest
+  };
+}
+
+/** The random code inside the view link. A fresh one ends the old link and leaves signed-in devices alone. */
+function viewCode_(fresh) {
+  var props = PropertiesService.getScriptProperties();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var code = props.getProperty('VIEW');
+    if (!code || fresh) {
+      code = Utilities.getUuid().replace(/-/g, '');
+      props.setProperty('VIEW', code);
+    }
+    note_('viewcode', code, 60);
+    return code;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /** Everything the page shows, as plain strings and numbers. */

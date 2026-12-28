@@ -39,14 +39,14 @@ function load(snapshot) {
   });
   const ss = { getName: () => 'Test sheet', getSheetByName: n => tabs[n] ? sheet(n) : null, getSpreadsheetTimeZone: () => 'America/New_York' };
   let held = false;
-  const cache = {}, props = { PASSCODE: snapshot.TestPasscode };
+  const cache = {}, looks = { n: 0 }, props = { PASSCODE: snapshot.TestPasscode };
   const ctx = vm.createContext({
     Date,
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
     LockService: { getScriptLock: () => ({ waitLock() { assert.ok(!held, 'lock taken twice'); held = true; }, releaseLock() { held = false; } }) },
-    CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; } }) },
+    CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ setMimeType: () => s }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { if (!held) throw new Error('changed a setting without the lock'); props[k] = String(v); } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => { looks.n++; return { ...props }; }, getProperty: k => { looks.n++; return props[k] ?? null; }, setProperty: (k, v) => { if (!held) throw new Error('changed a setting without the lock'); props[k] = String(v); } }) },
     Utilities: {
       sleep() {}, getUuid: () => crypto.randomUUID(), base64EncodeWebSafe: b => b.toString('base64url'),
       computeHmacSha256Signature: (v, k) => crypto.createHmac('sha256', k).update(v).digest(),
@@ -55,7 +55,7 @@ function load(snapshot) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Code.gs'), 'utf8'), ctx);
   const plain = x => JSON.parse(JSON.stringify(x));
   const pass = snapshot.TestPasscode;
-  return { tabs, props, ctx, beforeWrite: f => { writing = f; }, api: r => plain(ctx.api(plain(r))), doPost: body => ctx.doPost({ postData: { contents: body } }),
+  return { tabs, props, cache, looks, ctx, beforeWrite: f => { writing = f; }, api: r => plain(ctx.api(plain(r))), doPost: body => ctx.doPost({ postData: { contents: body } }),
     getState: () => plain(ctx.api({ pass })).state, saveBatch: b => plain(ctx.api(plain({ pass, batch: b }))) };
 }
 const iso = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };

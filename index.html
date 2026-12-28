@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="Match Tracker">
 <title>Match Tracker</title>
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-aJzPs1EwuKKhinejDM8RPJ+q/eOKuBKEEjB+8/tujJo='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zCejyIGMDTJpyyHv3mOfRIjEfoOuXBFLoU10OG5ZmSw='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
 <style>
@@ -27,7 +27,7 @@ button { cursor: pointer; border: 0; background: none; touch-action: manipulatio
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 2px var(--paint); }
 [hidden] { display: none !important; }
 
-#app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+#app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 
 .top { display: flex; align-items: center; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 14px 8px; background: var(--plate); border-bottom: 1px solid var(--line); }
 .match { flex: 1; min-width: 0; text-align: left; min-height: 48px; padding: 2px 0; }
@@ -117,6 +117,7 @@ label.check input { width: 26px; height: 26px; accent-color: var(--field); }
 label.field { display: block; font-size: 15px; font-weight: 600; margin-bottom: 12px; }
 label.field input, label.field select { display: block; width: 100%; min-height: 50px; margin-top: 4px; padding: 8px 12px; font-size: 17px; border: 2px solid var(--line); border-radius: 8px; background: var(--plate); }
 .error { color: var(--miss); font-weight: 600; min-height: 1.3em; }
+.box > p { margin-bottom: 12px; }
 .gate { height: 100%; overflow: auto; display: grid; place-content: center; padding: 24px; grid-template-columns: min(420px, 100%); gap: 10px; }
 .gate h1 { font-size: 30px; font-weight: 800; }
 .gate p { line-height: 1.5; }
@@ -160,39 +161,54 @@ var app = document.getElementById('app'), dlg = document.getElementById('dlg');
 if (window.top !== window.self) { app.textContent = 'Open Match Tracker in its own tab.'; return; }
 
 /* ------------------------------------------------------- saved on the device */
-var memory = {};
+var memory = {}, prefix = 'mt_';
 function load(key, other) {
-  try { var v = localStorage.getItem('mt_' + key); return v === null ? other : JSON.parse(v); }
+  try { var v = localStorage.getItem(prefix + key); return v === null ? other : JSON.parse(v); }
   catch (e) { return key in memory ? memory[key] : other; }
 }
 function store(key, v) {
   memory[key] = v;
-  try { localStorage.setItem('mt_' + key, JSON.stringify(v)); return true; } catch (e) { return false; }
+  // Results for viewing must never take up the room unsent scores need.
+  if (view && key === 'state' && JSON.stringify(v).length > 300000) v = null;
+  try { localStorage.setItem(prefix + key, JSON.stringify(v)); return true; } catch (e) { return false; }
 }
 
 /* The private part of the setup link names the sheet. It follows the # so the
    browser never sends it to GitHub. */
-var sheetId = '', otherSheet = '';
+var sheetId = '', otherSheet = '', view = '', scorer = load('key', '') ? load('sheet', '') : '';
+/* A view link holds a code that can only read results. Everything it saves is kept apart
+   (mv_ instead of mt_), so opening one on a scoring device can't disturb the scoring. */
 {
+  var w = /[#&]view=([\w-]{1,200})\.([\w-]{1,200})(?![\w-])/.exec(location.hash), seen = null;
+  if (w || !/[#&]s=/.test(location.hash) && !load('sheet', '')) {
+    prefix = 'mv_'; seen = load('link', null);
+    w = w ? { id: w[1], code: w[2] } : seen;
+    if (w && w.id && w.code) {
+      sheetId = String(w.id); view = String(w.code);
+      if (!seen || seen.id !== sheetId || seen.code !== view) { store('state', null); store('link', { id: sheetId, code: view }); }
+    } else prefix = 'mt_';
+  }
+}
+if (!view) {
   var m = /[#&]s=([\w-]+)/.exec(location.hash);
   sheetId = load('sheet', '');
-  if (m && !sheetId) { sheetId = m[1]; store('sheet', sheetId); }
+  if (m && !sheetId) sheetId = m[1]; // kept once the passcode has worked, so a wrong link doesn't stick
   // A link to some other sheet never takes over by itself: ask first.
   if (m && m[1] !== sheetId) otherSheet = m[1];
 }
 
 /* The passcode is only held while signing in. The sheet answers with a key for this device. */
 var pass = '', key = load('key', ''), server = tidy(load('state', null)), queue = load('queue', []);
-var matchId = load('match', ''), rosters = load('rosters', {}), order = load('order', 'stage');
-var tab = 'score', pos = { stage: 0, shooter: '' }, selected = false;
+var matchId = view ? '' : load('match', ''), rosters = load('rosters', {}), order = load('order', 'stage');
+var tab = view ? 'match' : 'score', pos = { stage: 0, shooter: '' }, selected = false;
 var client = Math.random().toString(36).slice(2);
 // Numbers every request from this device, so the sheet can ignore one that turns up late.
 var device = load('device', '') || client, seq = Number(load('seq', 0)) || 0;
 store('device', device);
-var sending = false, trouble = '', gateError = '', retry = 0, timer = 0, problems = load('problems', []), warning = '', fault = '', drawn = '', active = true, draftMatch = null, shareLabel = 'Share results';
+var sending = false, trouble = '', gateError = '', retry = 0, timer = 0, problems = load('problems', []), warning = '', fault = '', drawn = '', drawnTab = '', active = true, draftMatch = null, shareLabel = 'Share results';
 
 /* Only the newest tab may score. Two tabs would overwrite each other's unsent scores. */
-var owned = store('owner', client);
+var owned = !view && store('owner', client);
 function mine() {
   if (active && owned && load('owner', client) !== client) { active = false; clearTimeout(timer); dlg.close(); render(); }
   return active;
@@ -232,11 +248,12 @@ function withTimeout(p, ms) {
 var most = 15; // changes per request, fewer when Google is slow
 function sync() {
   clearTimeout(timer);
-  if (sending || !(key || pass) || !mine()) return;
+  if (sending || !(key || pass || view) || !mine()) return;
+  if (view && document.hidden) return; // nobody is looking; it catches up when they come back
   sending = true;
   queue = compact(queue);
   // A few at a time, so a long day without signal still fits in the time Google allows.
-  var going = queue.slice(0, most), request = key ? { key: key } : { pass: pass };
+  var going = queue.slice(0, most), request = view ? { viewer: view } : key ? { key: key } : { pass: pass };
   if (going.length) {
     store('seq', ++seq); request.batch = { client: device, seq: seq, ops: going };
     going.forEach(function (op) { op.sent = true; }); store('queue', queue);
@@ -246,17 +263,18 @@ function sync() {
     sending = false;
     if (!mine()) return;
     if (r && r.error) {
-      if (r.error === 'failed' || key && r.error !== 'passcode') return failed(r.message);
+      if (view && r.error === 'viewer') { server = null; store('state', null); trouble = ''; gateError = r.message; dlg.close(); return render(); }
+      if (view || r.error === 'failed' || key && r.error !== 'passcode') return failed(r.message);
       trouble = ''; gateError = r.message; pass = ''; key = ''; store('key', ''); return render();
     }
     var fresh = tidy(r && r.state);
     if (!fresh) return failed('The sheet sent an answer this page can\'t read.');
-    if (r.key) { key = r.key; store('key', key); pass = ''; }
+    if (!view && r.key) { store('sheet', sheetId); key = r.key; store('key', key); pass = ''; }
     var first = !server;
     server = fresh; store('state', server);
-    if (first) firstBlank();
+    if (view) store('at', Date.now()); else if (first) firstBlank();
     queue = queue.filter(function (op) { return going.indexOf(op) < 0; }); store('queue', queue);
-    if (r.rejected && r.rejected.length) { problems = problems.concat(r.rejected); store('problems', problems); }
+    if (!view && r.rejected && r.rejected.length) { problems = problems.concat(r.rejected); store('problems', problems); }
     most = Math.min(15, most * 2); trouble = ''; fault = ''; retry = 0; gateError = '';
     render();
     timer = setTimeout(sync, queue.length ? 300 : 60000);
@@ -266,10 +284,10 @@ function failed(message) {
   sending = false; trouble = message ? 'sheet' : 'offline'; fault = message;
   retry = Math.min(retry + 1, 5);
   timer = setTimeout(sync, retry * 5000);
-  if (server && key) render(); else { gateError = message || 'No connection to the sheet. Check the signal and try again.'; pass = ''; render(); }
+  if (server && (key || view)) render(); else { gateError = message || 'No connection to the sheet. Check the signal and try again.'; pass = ''; render(); }
 }
 function change(op) {
-  if (!mine()) return;
+  if (view || !mine()) return;
   queue.push(op);
   if (!sending) queue = compact(queue);
   problems = problems.filter(function (p) { return !sameCell(p.op, op); }); store('problems', problems);
@@ -329,9 +347,10 @@ function tally(d, row) {
   return { hits: sum, possible: possible };
 }
 function currentMatch(d) {
-  // Once a match is open it stays open. Never swap in another one by itself.
-  if (matchId) return named(d.matches, 'id', matchId) || null;
+  // Once a match is open for scoring it stays open. Never swap in another one by itself.
+  if (matchId && !view) return named(d.matches, 'id', matchId) || null;
   var newest = d.matches.slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; })[0] || null;
+  if (view) return matchId && named(d.matches, 'id', matchId) || newest;
   if (newest) { matchId = newest.id; store('match', matchId); }
   return newest;
 }
@@ -378,6 +397,10 @@ function stageName(s) { return s.name === 'Stage ' + s.number ? s.name : s.numbe
 function shade(h, possible) { return h === null ? '' : h === 0 ? 'zero' : h === possible ? 'clean' : ''; }
 
 function syncText() {
+  if (view) {
+    var at = new Date(load('at', 0)), when = at.toLocaleString(undefined, at.toDateString() === new Date().toDateString() ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric' });
+    return trouble ? ['Last updated ' + when, 'wait'] : ['Updated ' + when, ''];
+  }
   if (trouble === 'sheet') return ['Sheet problem' + (queue.length ? ', ' + plural(queue.length, 'change') + ' waiting' : ''), 'wait'];
   if (queue.length && trouble) return [plural(queue.length, 'change') + ' waiting for signal', 'wait'];
   if (queue.length) return ['Saving', ''];
@@ -398,22 +421,25 @@ function render() {
   var had = document.activeElement && document.activeElement.getAttribute('data-k');
   var strip = document.querySelector('.strip'), sheet = document.querySelector('.sheet, .page');
   var x = strip ? strip.scrollLeft : 0, y = sheet ? sheet.scrollTop : 0;
+  var wide = [].map.call(document.querySelectorAll('.wrap'), function (w) { return w.scrollLeft; }), same = drawnTab === tab;
   if (!sheetId) { drawn = ''; app.innerHTML = '<form class="gate" data-form="setup"><h1>This device isn\'t set up yet</h1><p>Open the setup link you were sent, or paste it here. You only need to do this once.</p><label class="field">Setup link<input name="link" autocapitalize="none" autocomplete="off" required></label><p class="error" role="alert">' + esc(gateError) + '</p><button class="big">Set up this device</button></form>'; return; }
   if (otherSheet) return drawSwitch();
-  if (!key || !server) return drawGate();
+  if (view && !server) return drawViewGate();
+  if (!view && (!key || !server)) return drawGate();
 
   var d = data(), match = currentMatch(d);
   var html =
     '<div class="top"><button class="match" data-do="matches" data-k="matches">' +
-      (match ? '<b>' + esc(match.id) + '</b><span><u>Change</u> ' + esc(day(match.date)) + ', ' + esc(match.course) + '</span>' : (matchId ? '<b>' + esc(matchId) + '</b><span><u>Pick a match</u></span>' : '<b>No matches yet</b><span><u>Add a match</u></span>')) +
+      (match ? '<b>' + esc(match.id) + '</b><span><u>Change</u> ' + esc(day(match.date)) + ', ' + esc(match.course) + '</span>' : view ? '<b>No results yet</b>' : (matchId ? '<b>' + esc(matchId) + '</b><span><u>Pick a match</u></span>' : '<b>No matches yet</b><span><u>Add a match</u></span>')) +
     '</button><button id="sync" class="sync" data-do="sync" data-k="sync" aria-live="polite"></button></div>' +
     '<main>' + (tab === 'season' ? drawSeason(d) : !match ? drawEmpty() : tab === 'match' ? drawMatch(d, match) : drawScore(d, match)) + '</main>' +
-    '<nav class="tabs">' + [['score', 'Score'], ['match', 'Results'], ['season', 'Season']].map(function (n) {
+    '<nav class="tabs">' + [['score', 'Score'], ['match', 'Results'], ['season', 'Season']].slice(view ? 1 : 0).map(function (n) {
       return '<button data-do="tab" data-v="' + n[0] + '" data-k="tab' + n[0] + '"' + (tab === n[0] ? ' aria-current="page"' : '') + '>' + n[1] + '</button>';
     }).join('') + '</nav>';
   // Leave the screen alone if nothing changed, so a save finishing can't swallow a tap.
   if (html === drawn) return showSync();
-  drawn = html; app.innerHTML = html; showSync();
+  drawn = html; drawnTab = tab; app.innerHTML = html; showSync();
+  if (same) document.querySelectorAll('.wrap').forEach(function (w, i) { w.scrollLeft = wide[i] || 0; });
 
   strip = document.querySelector('.strip'); sheet = document.querySelector('.sheet, .page');
   if (strip) {
@@ -435,6 +461,12 @@ function drawSwitch() {
     (queue.length + problems.length ? '<p class="error">' + plural(queue.length + problems.length, 'change') + ' not saved yet will be lost if you switch.</p>' : '') +
     '<button class="big" data-do="keepsheet">Keep my current sheet</button><button class="link" data-do="switchsheet">Switch to the new sheet</button></div>';
 }
+/* Somebody who scores on this device and opened a view link needs a way back. */
+function back() { return view && scorer ? '<button class="link" data-do="scoring">Back to scoring</button>' : ''; }
+function drawViewGate() {
+  drawn = '';
+  app.innerHTML = '<div class="gate"><h1>Match results</h1>' + (gateError ? '<p role="alert">' + esc(gateError) + '</p><button class="big" data-do="sync">Try again</button>' : '<p>Getting the latest results.</p>') + back() + '</div>';
+}
 function drawGate() {
   drawn = '';
   var typed = document.getElementById('pass'), v = typed ? typed.value : '';
@@ -443,11 +475,12 @@ function drawGate() {
     '<p class="error" role="alert">' + esc(sending ? '' : gateError) + '</p><button class="big">' + (sending ? 'Opening' : 'Open the tracker') + '</button></form>';
 }
 function drawEmpty() {
+  if (view) return '<div class="page">' + drawProblems() + '<h1>No results yet</h1><p class="sub">Scores show up here once a match starts.</p>' + back() + '</div>';
   if (matchId) return '<div class="page">' + drawProblems() + '<h1>' + esc(matchId) + ' isn\'t in the sheet</h1><p class="sub">It may have been renamed or removed there. Pick the match you want to score.</p><button class="big" data-do="matches">Pick a match</button></div>';
   return '<div class="page">' + drawProblems() + '<h1>No matches yet</h1><p class="sub">Add the first one to start scoring.</p><button class="big" data-do="matches">Add a match</button></div>'; }
 function drawProblems() {
   return (warning ? '<div class="note" role="alert"><p>' + esc(warning) + '</p></div>' : '') +
-    (fault ? '<div class="note" role="alert"><p><b>The sheet has a problem</b></p><p>' + esc(fault) + '</p><p>Scores are safe on this device and it will keep trying.</p></div>' : '') +
+    (fault ? '<div class="note" role="alert"><p><b>The sheet has a problem</b></p><p>' + esc(fault) + '</p><p>' + (view ? 'It will keep trying.' : 'Scores are safe on this device and it will keep trying.') + '</p></div>' : '') +
     (problems.length ? '<div class="note" role="alert"><p><b>Not saved to the sheet</b></p>' + problems.map(function (p) { return '<p>' + esc(describe(p.op)) + '. ' + esc(p.reason) + '</p>'; }).join('') +
       '<button class="link" data-do="resend">Save mine</button> &nbsp; <button class="link" data-do="dismiss">Keep what\'s in the sheet</button></div>' : '');
 }
@@ -513,13 +546,14 @@ function drawPad(d, match, L) {
     (h === null ? '<p>Tap the impacts</p>' : '<button class="link" data-do="clear">Clear, not shot</button>') + '</div><div class="plates">' + plates + '</div></section>';
 }
 
+var LINK_BUTTON = '<button class="link" data-do="viewlink" data-k="viewlink">Get a view-only link</button>';
 function drawMatch(d, match) {
   var stages = stagesOf(d, match.course);
   var rows = d.scores.filter(function (r) { return r.match === match.id; }).map(function (r) { var t = tally(d, r); return { name: r.shooter, r: r, hits: t.hits, possible: t.possible }; })
     .sort(function (a, b) { return b.hits - a.hits; });
-  if (!rows.length) return '<div class="page">' + drawProblems() + '<h1>Results</h1><p class="sub">No scores in ' + esc(match.id) + ' yet.</p><button class="big" data-do="tab" data-v="score">Start scoring</button></div>';
+  if (!rows.length) return '<div class="page">' + drawProblems() + '<h1>Results</h1><p class="sub">No scores in ' + esc(match.id) + ' yet.</p><button class="big" data-do="tab" data-v="score">Start scoring</button>' + LINK_BUTTON + '</div>';
   var used = stages.filter(function (s) { return rows.some(function (r) { return r.r.hits[s.number - 1] !== null; }); });
-  return '<div class="page">' + drawProblems() + '<h1>Results</h1><p class="sub">' + esc([match.id, match.location].filter(Boolean).join(', ')) + '</p><button class="link" data-do="share" data-k="share">' + shareLabel + '</button><div class="wrap"><table><thead><tr><th>Rank</th><th class="name">Shooter</th><th>Impacts</th><th>Possible</th><th>Impact %</th></tr></thead><tbody>' +
+  return '<div class="page">' + drawProblems() + '<h1>Results</h1><p class="sub">' + esc([match.id, match.location].filter(Boolean).join(', ')) + '</p><button class="link" data-do="share" data-k="share">' + shareLabel + '</button>' + (view ? back() : LINK_BUTTON) + '<div class="wrap"><table><thead><tr><th>Rank</th><th class="name">Shooter</th><th>Impacts</th><th>Possible</th><th>Impact %</th></tr></thead><tbody>' +
     rows.map(function (r, i) { return '<tr><td>' + (i + 1) + '</td><td class="name">' + esc(r.name) + '</td><td class="key">' + r.hits + '</td><td>' + r.possible + '</td><td>' + pct(r.hits, r.possible) + '</td></tr>'; }).join('') +
     '</tbody></table></div><h2>Stage by stage</h2><div class="wrap"><table><thead><tr><th class="name">Shooter</th>' + used.map(function (s) { return '<th title="' + esc(s.name) + '">' + s.number + '</th>'; }).join('') + '</tr></thead><tbody>' +
     rows.map(function (r) { return '<tr><td class="name">' + esc(r.name) + '</td>' + used.map(function (s) { var h = r.r.hits[s.number - 1]; return '<td class="' + shade(h, s.possible) + '">' + (h === null ? '' : h) + '</td>'; }).join('') + '</tr>'; }).join('') +
@@ -528,26 +562,44 @@ function drawMatch(d, match) {
 
 function drawSeason(d) {
   var list = season(d), strays = [];
-  d.scores.forEach(function (r) { if (!d.shooters.some(function (s) { return s.name === r.shooter; }) && strays.indexOf(r.shooter) < 0) strays.push(r.shooter); });
-  return '<div class="page">' + drawProblems() + '<h1>Season</h1><p class="sub">' + (d.dropLowest ? 'Each shooter\'s lowest ' + plural(d.dropLowest, 'match') + ' dropped from the total' : 'Every match counts') + '</p>' +
+  if (!view) d.scores.forEach(function (r) { if (!d.shooters.some(function (s) { return s.name === r.shooter; }) && strays.indexOf(r.shooter) < 0) strays.push(r.shooter); });
+  return '<div class="page">' + drawProblems() + '<h1>Season</h1><p class="sub">' + (d.dropLowest ? 'Each shooter\'s lowest ' + plural(d.dropLowest, 'match') + ' dropped from the total' : 'Every match counts') + '</p>' + back() +
     '<div class="wrap"><table><thead><tr><th>Rank</th><th class="name">Shooter</th><th>Total</th><th>Impact %</th><th>Matches</th><th>Best</th><th>Average</th></tr></thead><tbody>' +
     list.map(function (s, i) { return '<tr><td>' + (i + 1) + '</td><td class="name">' + esc(s.name) + '</td><td class="key">' + s.total + '</td><td>' + pct(s.hits, s.possible) + '</td><td>' + s.matches + '</td><td>' + s.best + '</td><td>' + (s.matches ? (s.hits / s.matches).toFixed(1) : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
     strays.map(function (n) { return '<div class="note"><p><b>' + esc(n) + '</b> has scores but isn\'t on the shooter list, so they aren\'t counted here.</p><button class="link" data-do="addstray" data-v="' + esc(n) + '">Add ' + esc(n) + '</button></div>'; }).join('') + '</div>';
 }
 
 /* ------------------------------------------------------------------- dialogs */
-function open(html) { dlg.innerHTML = '<div class="box">' + html + '</div>'; if (!dlg.open) dlg.showModal(); }
+var opened = 0;
+function open(html) { opened++; dlg.innerHTML = '<div class="box">' + html + '</div>'; if (!dlg.open) dlg.showModal(); }
 function top(title) { return '<header><h2>' + title + '</h2><button class="link" data-do="close">Close</button></header>'; }
+/* The link for everybody else: results only, no passcode. */
+var viewUrl = '';
+function linkDialog(text) {
+  open(top('View-only link') + '<p>Anyone with this link can see results and season standings. They can\'t change anything.</p>' + (text ? '<p class="error" role="status">' + esc(text) + '</p>' : '') +
+    (viewUrl ? '<label class="field">Link<input readonly value="' + esc(viewUrl) + '"></label><button class="big" data-do="sharelink">Share the link</button><button class="link" data-do="asknewlink">Turn off this link and make a new one</button>' : ''));
+}
+function getLink(which) {
+  viewUrl = ''; linkDialog('Getting the link');
+  var mineNow = opened, show = function (text) { if (dlg.open && opened === mineNow) linkDialog(text); };
+  call({ key: key, link: which }).then(function (r) {
+    if (r && r.error) return show(r.message);
+    if (!r || !/^\w+$/.test(r.link || '')) return show('The script in the sheet needs updating before it can make this link.');
+    viewUrl = location.origin + location.pathname + '#view=' + sheetId + '.' + r.link;
+    show(which === 'new' ? 'The old link is off. Send people this one.' : '');
+  }).catch(function () { show(which === 'new' ? 'No answer from the sheet, so the link may or may not have changed. Close this and open it again when you have signal.' : 'No connection to the sheet. Try again when you have signal.'); });
+}
 function matchDialog(error) {
   var d = data(), now = currentMatch(d), courses = [], t = new Date();
   d.stages.forEach(function (s) { if (courses.indexOf(s.course) < 0) courses.push(s.course); });
   var f = draftMatch || { id: '', date: t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2), course: now ? now.course : courses[0], location: now ? now.location : '' };
-  open(top('Matches') + '<ul class="rows">' + d.matches.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (x) {
+  var list = d.matches.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (x) {
     return '<li><button class="pick" data-do="match" data-v="' + esc(x.id) + '" aria-pressed="' + (now && now.id === x.id) + '"><b>' + esc(x.id) + '</b><span>' + esc(day(x.date)) + ', ' + esc(x.course) + '</span></button></li>';
-  }).join('') + '</ul><h3>Add a match</h3><form data-form="match"><label class="field">Match name<input name="id" maxlength="60" required value="' + esc(f.id) + '"></label>' +
+  }).join('');
+  open(top('Matches') + '<ul class="rows">' + list + '</ul>' + (view ? '' : '<h3>Add a match</h3><form data-form="match"><label class="field">Match name<input name="id" maxlength="60" required value="' + esc(f.id) + '"></label>' +
     '<label class="field">Date<input name="date" type="date" required value="' + esc(f.date) + '"></label><label class="field">Course<select name="course">' +
     courses.map(function (c) { return '<option' + (c === f.course ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></label>' +
-    '<label class="field">Location<input name="location" maxlength="60" value="' + esc(f.location) + '"></label><p class="error" role="alert">' + esc(error || '') + '</p><button class="big">Add match</button></form>');
+    '<label class="field">Location<input name="location" maxlength="60" value="' + esc(f.location) + '"></label><p class="error" role="alert">' + esc(error || '') + '</p><button class="big">Add match</button></form>'));
 }
 function noMatch() { dlg.close(); render(); }
 function squadDialog(error) {
@@ -596,6 +648,11 @@ function resultsText() {
     .map(function (r) { var t = tally(d, r); t.name = r.shooter; return t; }).sort(function (a, b) { return b.hits - a.hits; })
     .map(function (t, i) { return (i + 1) + '. ' + t.name + ' ' + t.hits + '/' + t.possible + ' (' + pct(t.hits, t.possible) + ')'; })).join('\n');
 }
+// A double tap must not score somebody else. The pad moves on after a tap, so the same plate
+// again within 0.3 s is ignored, and so is any plate that has only just appeared under a finger.
+var lastTap = { v: null, at: 0 };
+function justTapped(v) { return Math.abs(Date.now() - lastTap.at) < 300 && (lastTap.v === null || lastTap.v === v); }
+function tapped(v) { lastTap = { v: v, at: Date.now() }; }
 function shared(label) { shareLabel = label; render(); setTimeout(function () { shareLabel = 'Share results'; if (tab === 'match' && !dlg.open) render(); }, 3000); }
 var actions = {
   keepsheet: function () { otherSheet = ''; history.replaceState(null, '', '#s=' + sheetId); render(); },
@@ -607,6 +664,16 @@ var actions = {
     if (navigator.share) return navigator.share({ text: resultsText() }).catch(function () {});
     navigator.clipboard.writeText(resultsText()).then(function () { shared('Copied, ready to paste'); }, function () { shared('Couldn\'t copy the results'); });
   },
+  scoring: function () { location.hash = 's=' + scorer; },
+  viewlink: function () { getLink('get'); },
+  sharelink: function () {
+    if (navigator.share) return navigator.share({ title: 'Match results', url: viewUrl }).catch(function () {});
+    navigator.clipboard.writeText(viewUrl).then(function () { linkDialog('Copied, ready to paste'); }, function () { linkDialog('Couldn\'t copy it. Select the link above and copy it.'); });
+  },
+  asknewlink: function () {
+    open(top('Turn off the link?') + '<p>Everyone who has the current link will stop seeing results until you send them the new one. Scoring isn\'t affected.</p><button class="big" data-do="newlink">Turn it off and make a new one</button>');
+  },
+  newlink: function () { getLink('new'); },
   tab: function (v) { tab = v; render(); },
   sync: function () { retry = 0; sync(); },
   matches: function () { draftMatch = null; matchDialog(); },
@@ -634,13 +701,18 @@ var actions = {
     });
     problems = []; store('problems', problems); render();
   },
-  match: function (v) { matchId = v; store('match', v); pos = { stage: 0, shooter: '' }; selected = false; firstBlank(); dlg.close(); render(); },
+  match: function (v) {
+    if (view) { matchId = v; dlg.close(); return render(); }
+    tapped(null); matchId = v; store('match', v); pos = { stage: 0, shooter: '' }; selected = false; firstBlank(); dlg.close(); render(); },
   order: function () { order = order === 'stage' ? 'shooter' : 'stage'; store('order', order); firstBlank(); render(); },
   go: function (v) { if (order === 'stage') pos.stage = Number(v); else pos.shooter = v; firstBlank(); render(); },
-  next: function (v) { actions.go(v); },
-  resume: function () { firstBlank(); render(); },
+  next: function (v) { tapped(null); actions.go(v); },
+  resume: function () { tapped(null); firstBlank(); render(); },
   pick: function (v) { if (order === 'stage') pos.shooter = v; else pos.stage = Number(v); selected = true; render(); },
-  hit: function (v) { record(Number(v)); },
+  hit: function (v) {
+    if (justTapped(v)) return;
+    tapped(v); record(Number(v));
+  },
   clear: function () { record(null); },
   addstray: function (v) { change({ type: 'shooter', name: v, nickname: '' }); render(); },
   here: function (v, el) {
@@ -653,10 +725,12 @@ var actions = {
 document.addEventListener('click', function (e) {
   settle(true);
   var el = e.target.closest('[data-do]');
+  if (view && el && ['tab', 'sync', 'matches', 'match', 'close', 'share', 'scoring'].indexOf(el.dataset.do) < 0) return;
   if (el && actions[el.dataset.do]) actions[el.dataset.do](el.dataset.v, el);
 });
 document.addEventListener('submit', function (e) {
   e.preventDefault();
+  if (view) return;
   var f = e.target, v = function (n) { return f.elements[n].value.replace(/\s+/g, ' ').trim(); }, d;
   if (f.dataset.form === 'setup') {
     var found = /#s=([\w-]+)/.exec(v('link'));
@@ -696,7 +770,7 @@ function settle(stay) {
   if (typed) { var n = Number(typed); typed = ''; record(n, stay); }
 }
 document.addEventListener('keydown', function (e) {
-  if (dlg.open || tab !== 'score' || !server || !key || !active || otherSheet || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT/.test(e.target.tagName)) return;
+  if (view || dlg.open || tab !== 'score' || !server || !key || !active || otherSheet || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT/.test(e.target.tagName)) return;
   var d = data(), match = currentMatch(d); if (!match) return;
   var L = layout(d, match); if (!L.stage || !L.names.length) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -717,7 +791,7 @@ document.addEventListener('keydown', function (e) {
     else settle();
   }
 });
-window.addEventListener('hashchange', function () { if (/[#&]s=/.test(location.hash)) location.reload(); });
+window.addEventListener('hashchange', function () { if (/[#&](s|view)=/.test(location.hash)) location.reload(); });
 window.addEventListener('storage', function () { mine(); });
 window.addEventListener('online', function () { retry = 0; sync(); });
 document.addEventListener('visibilitychange', function () { if (!document.hidden) { retry = 0; sync(); } });
@@ -725,7 +799,7 @@ document.addEventListener('visibilitychange', function () { if (!document.hidden
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 // Whatever happens to the drawing, unsent scores must still get sent.
-try { if (server) firstBlank(); render(); }
+try { if (server && !view) firstBlank(); render(); }
 catch (e) { app.textContent = 'Something went wrong showing this page. Your scores are safe on this device. Getting a fresh copy of the sheet.'; }
 sync();
 })();

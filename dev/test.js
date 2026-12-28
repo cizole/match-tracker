@@ -12,14 +12,14 @@ const tests = {
     for (const r of [{}, null, { pass: '' }, { pass: 'nope' }, { pass: 'nope', batch }, { batch }]) { const o = s.api(r); assert.equal(o.error, 'passcode'); assert.ok(!o.state); }
     assert.equal(JSON.parse(s.doPost(JSON.stringify({ batch }))).error, 'passcode'); assert.equal(JSON.stringify(s.tabs), before);
   },
-  'passcode not set up means locked shut'() { const s = sample(); delete s.props.PASSCODE; for (const p of [undefined, '', 'null', 'undefined']) assert.equal(s.api({ pass: p }).error, 'setup'); s.props.PASSCODE = '12345678901'; assert.equal(s.api({ pass: '12345678901' }).error, 'setup'); },
+  'passcode not set up means locked shut'() { const s = sample(); delete s.props.PASSCODE; for (const p of [undefined, '', 'null', 'undefined']) assert.equal(s.api({ pass: p }).error, 'setup'); s.props.PASSCODE = '12345678901'; delete s.cache.scorerkey; assert.equal(s.api({ pass: '12345678901' }).error, 'setup'); },
   'a signed-in device keeps working through a lockout, until the passcode changes'() {
     const s = sample(), pass = s.props.PASSCODE, key = s.api({ pass }).key;
     assert.ok(key.length >= 43); assert.ok(!key.includes(pass)); assert.equal(s.api({ key }).state.scores.length, 7);
     for (let i = 0; i < 25; i++) s.api({ pass: 'x' + i });
     assert.equal(s.api({ pass }).error, 'locked'); assert.ok(s.api({ key }).state);
-    s.props.MISSES = JSON.stringify({ count: 20, until: Date.now() - 1 }); assert.equal(s.api({ pass }).key, key);
-    s.props.PASSCODE = 'a different one'; assert.equal(s.api({ key }).error, 'passcode');
+    delete s.cache.locked; s.props.MISSES = JSON.stringify({ count: 20, until: Date.now() - 1 }); assert.equal(s.api({ pass }).key, key);
+    s.props.PASSCODE = 'a different one'; delete s.cache.scorerkey; assert.equal(s.api({ key }).error, 'passcode');
   },
   'made-up keys are refused'() {
     const s = sample(); assert.equal(s.api({ key: 'undefined' }).error, 'passcode');
@@ -127,6 +127,94 @@ const tests = {
   'a missing tab says which one'() {
     const s = sample(); delete s.tabs.Leaderboard; assert.equal(s.getState().dropLowest, 0);
     delete s.tabs.Stages; assert.match(JSON.parse(s.doPost(JSON.stringify({ pass: s.props.PASSCODE }))).message, /no tab called Stages/);
+  },
+  'a view link reads results and can never change anything'() {
+    const s = sample(), key = s.api({ pass: s.props.PASSCODE }).key, viewer = s.api({ key, link: 'get' }).link, before = JSON.stringify([s.tabs, s.props]);
+    assert.match(viewer, /^[0-9a-f]{32}$/); assert.equal(s.api({ key, link: 'get' }).link, viewer);
+    const batch = { client: 'v', seq: 1, ops: [{ type: 'score', match: 'Fall Match', shooter: 'Ann', stage: 1, value: 1 }, { type: 'shooter', name: 'Eve' }] };
+    for (const more of [{}, { batch }, { link: 'new' }, { link: 'get' }, { key, batch }, { pass: s.props.PASSCODE, batch }, { key, link: 'new' }]) {
+      const o = s.api({ ...more, viewer }); assert.deepEqual(Object.keys(o), ['state']); assert.equal(o.state.scores.length, 7);
+    }
+    assert.equal(JSON.stringify([s.tabs, s.props]), before);
+    for (const r of [{ key: viewer }, { pass: viewer }, { key: viewer, batch }, { pass: viewer, batch }, { key: viewer, link: 'new' }]) { const o = s.api(r); assert.equal(o.error, 'passcode'); assert.ok(!o.state && !o.link); }
+    assert.equal(JSON.stringify(s.tabs), JSON.stringify(sample().tabs));
+  },
+  'made-up view codes are refused, before and after there is a link'() {
+    const s = sample(), codes = ['', 'off', 'null', 'undefined', null, true, 0, {}, [], 'x', '0'.repeat(32), s.props.PASSCODE];
+    const check = more => more.concat(codes).forEach(viewer => { const o = s.api({ viewer }); assert.equal(o.error, 'viewer'); assert.ok(!o.state); });
+    check([]); assert.equal(s.props.VIEW, undefined); assert.equal(s.props.MISSES, undefined);
+    const key = s.api({ pass: s.props.PASSCODE }).key, code = s.api({ key, link: 'get' }).link;
+    check([[code], { 0: code }, code.toUpperCase() + ' ', code.slice(0, 31), key, s.props.SECRET]);
+  },
+  'only a signed-in device can get or replace the view link'() {
+    const s = sample(); for (const r of [{ link: 'get' }, { link: 'new' }, { link: 'get', pass: 'nope' }, { link: 'new', key: 'nope' }]) { const o = s.api(r); assert.equal(o.error, 'passcode'); assert.ok(!o.link); }
+    assert.equal(s.props.VIEW, undefined);
+  },
+  'a new view link ends the old one and signs nobody out'() {
+    const s = sample(), key = s.api({ pass: s.props.PASSCODE }).key, old = s.api({ key, link: 'get' }).link; assert.ok(s.api({ viewer: old }).state);
+    const now = s.api({ key, link: 'new' }).link; assert.notEqual(now, old);
+    assert.equal(s.api({ viewer: old }).error, 'viewer'); assert.ok(s.api({ viewer: now }).state); assert.ok(s.api({ key }).state);
+    delete s.props.PASSCODE; delete s.cache.viewcode; assert.equal(s.api({ viewer: now }).error, 'viewer');
+  },
+  'replacing the link while somebody is viewing never brings the old one back'() {
+    for (const when of [1, 2, 3]) { // the moment, during the viewer's request, that the new link is made
+      const s = sample(), key = s.api({ pass: s.props.PASSCODE }).key, old = s.api({ key, link: 'get' }).link; delete s.cache.viewcode;
+      let n = 0, now; const swap = () => { if (++n === when) now = s.api({ key, link: 'new' }).link; };
+      const store = s.ctx.PropertiesService.getScriptProperties(), box = s.ctx.CacheService.getScriptCache();
+      s.ctx.PropertiesService.getScriptProperties = () => ({ ...store, getProperties() { const v = store.getProperties(); swap(); return v; } });
+      s.ctx.CacheService.getScriptCache = () => ({ ...box, put(k, v) { box.put(k, v); if (k === 'viewcode' && now === undefined) swap(); } });
+      s.api({ viewer: old }); assert.ok(now); assert.equal(s.api({ viewer: old }).error, 'viewer', 'moment ' + when); assert.ok(s.api({ viewer: now }).state, 'moment ' + when);
+    }
+  },
+  'a new link is still handed over if Google cannot note it down'() {
+    const s = sample(), key = s.api({ pass: s.props.PASSCODE }).key; s.ctx.CacheService.getScriptCache = () => ({ get: () => null, put() { throw new Error('no'); } });
+    assert.equal(s.api({ key, link: 'new' }).link, s.props.VIEW);
+  },
+  'viewers are not sent locations, nicknames, unused names or matches nobody has shot'() {
+    const s = sample(), key = s.api({ pass: s.props.PASSCODE }).key, viewer = s.api({ key, link: 'get' }).link;
+    s.saveBatch({ client: 'x', seq: 1, ops: [{ type: 'match', id: 'Secret Plans', date: '2027-05-05', course: 'Range', location: 'My House' }] });
+    const st = s.api({ viewer }).state, all = JSON.stringify(st);
+    for (const no of ['Secret Plans', 'My House', 'Club', 'Deadeye', 'location', 'nickname', key, s.props.SECRET, s.props.PASSCODE]) assert.ok(!all.includes(no), no);
+    assert.deepEqual(st.matches.map(m => m.id), ['Summer Match', 'Fall Match']); assert.ok(!st.shooters.some(p => p.name === 'Eli'));
+  },
+  'many viewers share one reading of the sheet, and see new scores after it'() {
+    const s = sample(), key = s.api({ pass: s.props.PASSCODE }).key, viewer = s.api({ key, link: 'get' }).link; s.api({ viewer });
+    send(s, { type: 'score', match: 'Fall Match', shooter: 'Cal', stage: 3, value: 7 });
+    assert.equal(hits(s.api({ viewer }).state, 'Fall Match', 'Cal')[2], null); assert.equal(hits(s.api({ key }).state, 'Fall Match', 'Cal')[2], 7);
+    delete s.cache.results; assert.equal(hits(s.api({ viewer }).state, 'Fall Match', 'Cal')[2], 7);
+    delete s.cache.results; s.ctx.CacheService.getScriptCache = () => ({ get: k => k === 'results' ? null : s.cache[k], put(k) { if (k === 'results') throw new Error('Argument too large'); } }); assert.ok(s.api({ viewer }).state);
+  },
+  'viewers cannot use up the daily settings limit, or see Google\'s own errors'() {
+    const s = sample(), key = s.api({ pass: s.props.PASSCODE }).key; s.looks.n = 0;
+    for (let i = 0; i < 100; i++) s.api({ viewer: 'x' + i }); assert.equal(s.looks.n, 2);
+    const viewer = s.api({ key, link: 'get' }).link; s.looks.n = 0;
+    for (let i = 0; i < 100; i++) { assert.ok(s.api({ viewer }).state); delete s.cache.results; } assert.equal(s.looks.n, 0);
+    s.ctx.SpreadsheetApp.getActiveSpreadsheet = () => { throw new Error('failed on document with id SECRETID'); };
+    const o = s.api({ viewer }); assert.equal(o.error, 'failed'); assert.ok(!JSON.stringify(o).includes('SECRETID'));
+  },
+  'strangers cannot use up the daily settings limit that saving needs'() {
+    const s = sample(), pass = s.props.PASSCODE, key = s.api({ pass }).key;
+    for (const junk of [{}, { key: 'x' }, { key: 'x'.repeat(44) }, { key: [key] }, { link: 'new' }]) { s.looks.n = 0; delete s.cache.scorerkey; for (let i = 0; i < 500; i++) assert.equal(s.api(junk).error, 'passcode'); assert.ok(s.looks.n <= 2, JSON.stringify(junk)); }
+    s.looks.n = 0; for (let i = 0; i < 500; i++) s.api({ pass: 'x' + i }); assert.ok(s.looks.n <= 40); assert.equal(s.api({ pass }).error, 'locked');
+    s.looks.n = 0; for (let i = 0; i < 500; i++) assert.ok(s.api({ key }).state); assert.equal(s.looks.n, 0);
+  },
+  'a passcode that is not text is refused without touching the settings or the lock'() {
+    const s = sample(), pass = s.props.PASSCODE;
+    let locks = 0; const real = s.ctx.LockService.getScriptLock; s.ctx.LockService.getScriptLock = () => { locks++; return real(); };
+    s.looks.n = 0; for (const junk of [{ toString: 1, valueOf: 1 }, [pass], { 0: pass }, true, 7]) for (let i = 0; i < 100; i++) assert.equal(s.api({ pass: junk }).error, 'passcode');
+    assert.equal(JSON.parse(s.doPost('{"pass":' + '['.repeat(9000) + '1' + ']'.repeat(9000) + '}')).error, 'passcode');
+    assert.equal(s.looks.n, 0); assert.equal(locks, 0); assert.ok(s.api({ pass }).key); assert.equal(locks, 1);
+  },
+  'a new passcode signs in at once, ends old keys, and works without Google\'s notes'() {
+    const s = sample(), old = s.api({ pass: s.props.PASSCODE }).key; s.props.PASSCODE = 'a different one';
+    const now = s.api({ pass: 'a different one' }).key; assert.notEqual(now, old); assert.ok(s.api({ key: now }).state); assert.equal(s.api({ key: old }).error, 'passcode');
+    s.ctx.CacheService.getScriptCache = () => ({ get: () => null, put() { throw new Error('no'); }, remove() {} });
+    assert.ok(s.api({ key: now }).state); assert.ok(s.api({ pass: 'a different one' }).state); assert.equal(s.api({ key: old }).error, 'passcode');
+    for (let i = 0; i < 20; i++) s.api({ pass: 'x' }); assert.equal(s.api({ pass: 'a different one' }).error, 'locked'); assert.ok(s.api({ key: now }).state);
+  },
+  'viewers get stages only for courses that have been shot'() {
+    const s = sample(), key = s.api({ pass: s.props.PASSCODE }).key, viewer = s.api({ key, link: 'get' }).link; s.tabs.Stages[12] = ['Hidden Course', 1, 'Hidden Stage', 10];
+    const st = s.api({ viewer }).state; assert.ok(!JSON.stringify(st).includes('Hidden')); assert.equal(st.stages.length, 11); assert.ok(JSON.stringify(s.api({ key }).state).includes('Hidden Stage'));
   },
   'a full Scores tab says so'() {
     const s = sample(); s.tabs.Scores.forEach((r, i) => { if (i > 7) { r[0] = 'Fall Match'; r[1] = 'q' + i; r[2] = 1; } });
